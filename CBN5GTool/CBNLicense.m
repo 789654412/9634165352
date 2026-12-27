@@ -1,45 +1,22 @@
 #import "CBNLicense.h"
 #import <Security/Security.h>
 #import <CommonCrypto/CommonDigest.h>
+#import <CommonCrypto/CommonHMAC.h>
 #import <UIKit/UIKit.h>
 #import <dlfcn.h>
 #import <sys/sysctl.h>
 #import <stdio.h>
 
-// 授权 RSA-2048 公钥（SubjectPublicKeyInfo DER，base64）
-// 对应私钥保存在 LicenseTool/license_private_key.pem，仅用于发码，绝不打包进 App
-static NSString * const kCBNLicensePublicKeyB64 =
-    @"MIIBIjANBgkqhkiG9w0BAQEFAAOCAQ8AMIIBCgKCAQEAhe0zcVnR/TtHk8Pf1dW+qOUOamSl+YTLKMqmerLKj90frYxS"
-    @"OD4MCAAdoHJzBDJfnIY4n43nQ/5FBDbtb4zGrfYiypM33qOSaENdtj2L9aYO73fLPdLGke69C6dPW5FzTLtRkNOL3owj"
-    @"DI0Xb7w9jfYreQ9pL/zBbiUclLjb/Lxfyhw4xrw/SEXMZtubM+egTCS5LLqy/nXXDy7bwZWwoZ42FLwAL+lJPn4w64ms"
-    @"v1jBmQfpMZQ8ii+m7Mza6wZb4rDMdaasake+Rsw1Ka4dJ8lX3qmStrXHJF3+KSmE6J/tU6ZplDljTqyEftv1iEYkNlLu"
-    @"WfqXZhUmf+vu9v6pMQIDAQAB";
+// 短码校验密钥（与 LicenseTool/generate_license.py 中 HMAC_KEY 保持一致）
+static NSString * const kCBNLicenseHMACKey = @"CBN18PM-LIC-2026-7f3c9a21";
 
 static NSString * const kCBNLicenseKeychainService = @"com.xiaowang.18ipcc.license";
 static NSString * const kCBNLicenseKeychainAccount = @"activation";
-static NSString * const kCBNLicenseDefaultServer  = @"http://127.0.0.1:8765";
+static NSString * const kCBNLicenseDefaultServer  = @"http://192.168.0.10:8765";
 static NSString * const kCBNLicenseActivatedNotif  = @"CBNLicenseDidActivateNotification";
 static NSString * const kCBNLicenseSalt            = @"iPhone18Config.License.v1.9f3c7a21";
 
-#pragma mark - Base64URL / 哈希工具
-
-static NSString *CBNB64URLEncode(NSData *data) {
-    NSString *s = [data base64EncodedStringWithOptions:0];
-    s = [s stringByReplacingOccurrencesOfString:@"+" withString:@"-"];
-    s = [s stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
-    return [s stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"="]];
-}
-
-static NSData *CBNB64URLDecode(NSString *s) {
-    if (s.length == 0) return nil;
-    NSString *t = [s stringByReplacingOccurrencesOfString:@"-" withString:@"+"];
-    t = [t stringByReplacingOccurrencesOfString:@"_" withString:@"/"];
-    NSUInteger rem = t.length % 4;
-    if (rem == 2) t = [t stringByAppendingString:@"=="];
-    else if (rem == 3) t = [t stringByAppendingString:@"="];
-    else if (rem == 1) return nil;
-    return [[NSData alloc] initWithBase64EncodedString:t options:0];
-}
+#pragma mark - 哈希 / 短码工具
 
 static NSString *CBNSHA256Hex(NSData *data) {
     unsigned char digest[CC_SHA256_DIGEST_LENGTH];
@@ -55,6 +32,17 @@ static NSString *CBNFormatDeviceCode(NSString *hex16) {
         [parts addObject:[hex16 substringWithRange:NSMakeRange(i, 4)]];
     }
     return [parts componentsJoinedByString:@"-"];
+}
+
+// 由设备码生成 16 位短激活码（XXXX-XXXX-XXXX-XXXX），与后台 generate_license.py 完全一致
+static NSString *CBNShortLicenseCode(NSString *deviceCode) {
+    NSData *key = [kCBNLicenseHMACKey dataUsingEncoding:NSUTF8StringEncoding];
+    NSData *msg = [deviceCode dataUsingEncoding:NSUTF8StringEncoding];
+    unsigned char digest[CC_SHA256_DIGEST_LENGTH];
+    CCHmac(kCCHmacAlgSHA256, key.bytes, key.length, msg.bytes, msg.length, digest);
+    NSMutableString *hex = [NSMutableString stringWithCapacity:16];
+    for (int i = 0; i < 8; i++) [hex appendFormat:@"%02X", digest[i]];
+    return CBNFormatDeviceCode(hex);
 }
 
 #pragma mark - Keychain
@@ -257,34 +245,14 @@ static NSString *CBNPlistFindIMEI(id obj, int depth) {
 }
 
 - (BOOL)_verifyCode:(NSString *)code expiry:(long long *)outExpiry {
-    if (code.length == 0) return NO;
-    NSArray *parts = [code componentsSeparatedByString:@"."];
-    if (parts.count != 2) return NO;
-    NSData *payload = CBNB64URLDecode(parts[0]);
-    NSData *sig = CBNB64URLDecode(parts[1]);
-    if (!payload || !sig) return NO;
-    NSString *text = [[NSString alloc] initWithData:payload encoding:NSUTF8StringEncoding];
-    NSArray *fields = [text componentsSeparatedByString:@"|"];
-    if (fields.count != 3 || ![fields[0] isEqualToString:@"CBNL1"]) return NO;
-    if (![fields[1] isEqualToString:[self deviceCode]]) return NO;
-    long long exp = [fields[2] longLongValue];
-    if (exp > 0 && exp < (long long)[[NSDate date] timeIntervalSince1970]) return NO;
-
-    NSData *keyData = [[NSData alloc] initWithBase64EncodedString:kCBNLicensePublicKeyB64 options:0];
-    if (!keyData) return NO;
-    NSDictionary *attrs = @{
-        (__bridge id)kSecAttrKeyType: (__bridge id)kSecAttrKeyTypeRSA,
-        (__bridge id)kSecAttrKeyClass: (__bridge id)kSecAttrKeyClassPublic,
-        (__bridge id)kSecAttrKeySizeInBits: @2048
-    };
-    CFErrorRef cferr = NULL;
-    SecKeyRef key = SecKeyCreateWithData((__bridge CFDataRef)keyData, (__bridge CFDictionaryRef)attrs, &cferr);
-    if (!key) { if (cferr) CFRelease(cferr); return NO; }
-    BOOL ok = SecKeyVerifySignature(key, kSecKeyAlgorithmRSASignatureMessagePKCS1v15SHA256,
-                                    (__bridge CFDataRef)payload, (__bridge CFDataRef)sig, NULL);
-    CFRelease(key);
-    if (ok && outExpiry) *outExpiry = exp;
-    return ok;
+    NSString *clean = [[[code stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                        stringByReplacingOccurrencesOfString:@" " withString:@""] uppercaseString];
+    NSString *hex = [clean stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    if (hex.length != 16) return NO;
+    NSString *expected = CBNShortLicenseCode([self deviceCode]);
+    if (![CBNFormatDeviceCode(hex) isEqualToString:expected]) return NO;
+    if (outExpiry) *outExpiry = 0;
+    return YES;
 }
 
 - (BOOL)isActivated {
@@ -302,22 +270,16 @@ static NSString *CBNPlistFindIMEI(id obj, int depth) {
 }
 
 - (BOOL)activateWithCode:(NSString *)code error:(NSString * _Nullable * _Nullable)errMsg {
-    NSString *clean = [[code stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
-                       stringByReplacingOccurrencesOfString:@" " withString:@""];
-    NSArray *parts = [clean componentsSeparatedByString:@"."];
-    if (parts.count != 2) {
-        if (errMsg) *errMsg = @"激活码格式不正确，请检查是否完整复制。";
+    NSString *clean = [[[code stringByTrimmingCharactersInSet:[NSCharacterSet whitespaceAndNewlineCharacterSet]]
+                        stringByReplacingOccurrencesOfString:@" " withString:@""] uppercaseString];
+    NSString *hex = [clean stringByReplacingOccurrencesOfString:@"-" withString:@""];
+    if (hex.length != 16) {
+        if (errMsg) *errMsg = @"激活码格式不正确，应为 16 位短码（XXXX-XXXX-XXXX-XXXX）。";
         return NO;
     }
-    NSData *payload = CBNB64URLDecode(parts[0]);
-    NSString *text = payload ? [[NSString alloc] initWithData:payload encoding:NSUTF8StringEncoding] : nil;
-    NSArray *fields = [text componentsSeparatedByString:@"|"];
-    if (fields.count == 3 && ![fields[1] isEqualToString:[self deviceCode]]) {
-        if (errMsg) *errMsg = @"该激活码不属于本机设备，请重新核对设备码后申请。";
-        return NO;
-    }
+    clean = CBNFormatDeviceCode(hex);
     if (![self _verifyCode:clean expiry:NULL]) {
-        if (errMsg) *errMsg = @"激活码无效或已过期，请向作者重新获取。";
+        if (errMsg) *errMsg = @"激活码无效，请核对设备码后重新获取。";
         return NO;
     }
     CBNKeychainSave(clean);
