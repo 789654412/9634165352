@@ -99,7 +99,7 @@ fi
   -Wl,-dead_strip \
   "$OBJ/main.o" "$OBJ/CBNTrace.o" "$OBJ/CBNLicense.o" "$OBJ/AppDelegate.o" "$OBJ/ViewController.o" "$OBJ/StandaloneEngine.o" \
   "$OBJ/WQCore.o" "$OBJ/WQAccess.o" "$OBJ/WQHotdog.o" "$OBJ/WQLaunchServices.o" "$OBJ/WQLocalization.o" \
-  -framework UIKit -framework Foundation -framework CoreTelephony -framework Security -framework QuartzCore \
+  -framework UIKit -framework Foundation -framework CoreTelephony -framework Security -framework QuartzCore -framework CoreGraphics \
   -lsqlite3 -lobjc -lSystem \
   -o "$APP/CBN5GTool"
 

@@ -3,39 +3,38 @@
 #import "CBNTrace.h"
 #import "CBNLicense.h"
 #import <QuartzCore/QuartzCore.h>
+#import <stdlib.h>
 
 #pragma mark - 玻璃视觉基础
 
-static UIColor *CBNBlue(void)      { return [UIColor colorWithRed:0.04 green:0.43 blue:0.95 alpha:1.0]; }
-static UIColor *CBNBg(void)        { return [UIColor colorWithRed:0.93 green:0.95 blue:0.99 alpha:1.0]; }
-static UIColor *CBNInk(void)       { return [UIColor colorWithRed:0.10 green:0.12 blue:0.16 alpha:1.0]; }
-static UIColor *CBNSub(void)       { return [UIColor colorWithRed:0.40 green:0.44 blue:0.51 alpha:1.0]; }
-static UIColor *CBNGreen(void)     { return [UIColor colorWithRed:0.10 green:0.58 blue:0.30 alpha:1.0]; }
-
-// iOS 26 上运行时优先使用系统液态玻璃 UIGlassEffect；旧系统回退到超薄材质毛玻璃（无需新 SDK 编译符号）
-static BOOL CBNGlassIsLiquid(void) {
-    return NSClassFromString(@"UIGlassEffect") != nil;
-}
-
-static UIVisualEffect *CBNGlassEffect(void) {
-    Class glassCls = NSClassFromString(@"UIGlassEffect");
-    if (glassCls) {
-        SEL effSel = NSSelectorFromString(@"effect");
-        if ([glassCls respondsToSelector:effSel]) {
-#pragma clang diagnostic push
-#pragma clang diagnostic ignored "-Warc-performSelector-leaks"
-            id eff = [glassCls performSelector:effSel];
-#pragma clang diagnostic pop
-            if ([eff isKindOfClass:[UIVisualEffect class]]) return (UIVisualEffect *)eff;
-        }
-    }
-    return [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
-}
+static UIColor *CBNBlue(void)      { return [UIColor colorWithRed:0.09 green:0.36 blue:0.88 alpha:1.0]; }
+static UIColor *CBNIndigo(void)    { return [UIColor colorWithRed:0.30 green:0.24 blue:0.82 alpha:1.0]; }
+static UIColor *CBNPurple(void)    { return [UIColor colorWithRed:0.52 green:0.28 blue:0.86 alpha:1.0]; }
+static UIColor *CBNBg(void)        { return [UIColor colorWithRed:0.82 green:0.89 blue:0.99 alpha:1.0]; }
+static UIColor *CBNInk(void)       { return [UIColor colorWithRed:0.11 green:0.14 blue:0.22 alpha:1.0]; }
+static UIColor *CBNSub(void)       { return [UIColor colorWithRed:0.36 green:0.42 blue:0.54 alpha:1.0]; }
+static UIColor *CBNGreen(void)     { return [UIColor colorWithRed:0.08 green:0.56 blue:0.32 alpha:1.0]; }
+static UIColor *CBNCardBg(void)    { return [UIColor colorWithRed:0.99 green:0.99 blue:1.00 alpha:0.98]; }
+static UIColor *CBNCardBorder(void){ return [UIColor colorWithRed:0.78 green:0.84 blue:0.96 alpha:1.0]; }
 
 static BOOL CBNColorIsBlue(UIColor *c) {
     CGFloat r = 0, g = 0, b = 0, a = 0;
     if (![c getRed:&r green:&g blue:&b alpha:&a]) return NO;
-    return (b > 0.7 && r < 0.3);
+    return (a > 0.7 && b > 0.6 && r < 0.35);
+}
+
+static UIImage *CBNNavGradientImage(void) {
+    CGSize s = CGSizeMake(1, 64);
+    UIGraphicsImageRenderer *rend = [[UIGraphicsImageRenderer alloc] initWithSize:s];
+    return [rend imageWithActions:^(UIGraphicsImageRendererContext *ctx) {
+        CGColorSpaceRef cs = CGColorSpaceCreateDeviceRGB();
+        CGFloat comps[8] = {0.09, 0.36, 0.88, 1.0, 0.30, 0.24, 0.82, 1.0};
+        CGFloat locs[2] = {0.0, 1.0};
+        CGGradientRef grad = CGGradientCreateWithColorComponents(cs, comps, locs, 2);
+        CGContextDrawLinearGradient(ctx.CGContext, grad, CGPointMake(0, 0), CGPointMake(s.width, s.height), 0);
+        CGGradientRelease(grad);
+        CGColorSpaceRelease(cs);
+    }];
 }
 
 // 柔和彩色光晕背景，让玻璃有可透视的层次
@@ -54,21 +53,21 @@ static BOOL CBNColorIsBlue(UIColor *c) {
 
         _baseLayer = [CAGradientLayer layer];
         _baseLayer.colors = @[
-            (id)[UIColor colorWithRed:0.91 green:0.95 blue:1.00 alpha:1].CGColor,
-            (id)[UIColor colorWithRed:0.97 green:0.94 blue:1.00 alpha:1].CGColor,
-            (id)[UIColor colorWithRed:0.90 green:0.98 blue:0.98 alpha:1].CGColor
+            (id)[UIColor colorWithRed:0.75 green:0.86 blue:1.00 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.88 green:0.82 blue:1.00 alpha:1].CGColor,
+            (id)[UIColor colorWithRed:0.76 green:0.96 blue:0.96 alpha:1].CGColor
         ];
         _baseLayer.startPoint = CGPointMake(0, 0);
         _baseLayer.endPoint = CGPointMake(1, 1);
         [self.layer insertSublayer:_baseLayer atIndex:0];
 
         NSArray *palettes = @[
-            @[(id)[UIColor colorWithRed:0.42 green:0.68 blue:1.00 alpha:0.50].CGColor,
-              (id)[UIColor colorWithRed:0.42 green:0.68 blue:1.00 alpha:0.00].CGColor],
-            @[(id)[UIColor colorWithRed:0.76 green:0.58 blue:1.00 alpha:0.40].CGColor,
-              (id)[UIColor colorWithRed:0.76 green:0.58 blue:1.00 alpha:0.00].CGColor],
-            @[(id)[UIColor colorWithRed:0.36 green:0.88 blue:0.86 alpha:0.36].CGColor,
-              (id)[UIColor colorWithRed:0.36 green:0.88 blue:0.86 alpha:0.00].CGColor]
+            @[(id)[UIColor colorWithRed:0.22 green:0.52 blue:1.00 alpha:0.62].CGColor,
+              (id)[UIColor colorWithRed:0.22 green:0.52 blue:1.00 alpha:0.00].CGColor],
+            @[(id)[UIColor colorWithRed:0.62 green:0.36 blue:0.98 alpha:0.50].CGColor,
+              (id)[UIColor colorWithRed:0.62 green:0.36 blue:0.98 alpha:0.00].CGColor],
+            @[(id)[UIColor colorWithRed:0.12 green:0.80 blue:0.84 alpha:0.46].CGColor,
+              (id)[UIColor colorWithRed:0.12 green:0.80 blue:0.84 alpha:0.00].CGColor]
         ];
         NSMutableArray *blobs = [NSMutableArray array];
         for (NSArray *colors in palettes) {
@@ -107,27 +106,26 @@ void CBNSetupGlassAppearance(UIWindow *window) {
     bg.autoresizingMask = UIViewAutoresizingFlexibleWidth | UIViewAutoresizingFlexibleHeight;
     [window insertSubview:bg atIndex:0];
 
-    UIBlurEffect *barBlur = [UIBlurEffect effectWithStyle:UIBlurEffectStyleSystemUltraThinMaterialLight];
     UINavigationBarAppearance *navApp = [[UINavigationBarAppearance alloc] init];
-    [navApp configureWithDefaultBackground];
-    navApp.backgroundEffect = barBlur;
-    navApp.backgroundColor = [UIColor colorWithWhite:1.0 alpha:CBNGlassIsLiquid() ? 0.20 : 0.45];
+    [navApp configureWithOpaqueBackground];
+    navApp.backgroundColor = CBNBlue();
+    navApp.backgroundImage = CBNNavGradientImage();
     navApp.shadowColor = [UIColor clearColor];
-    navApp.titleTextAttributes = @{ NSForegroundColorAttributeName: CBNInk() };
-    navApp.largeTitleTextAttributes = @{ NSForegroundColorAttributeName: CBNInk() };
+    navApp.titleTextAttributes = @{ NSForegroundColorAttributeName: [UIColor whiteColor] };
+    navApp.largeTitleTextAttributes = @{ NSForegroundColorAttributeName: [UIColor whiteColor] };
     [UINavigationBar appearance].standardAppearance = navApp;
     [UINavigationBar appearance].scrollEdgeAppearance = navApp;
     [UINavigationBar appearance].compactAppearance = navApp;
-    [UINavigationBar appearance].tintColor = CBNBlue();
+    [UINavigationBar appearance].tintColor = [UIColor whiteColor];
 
     UITabBarAppearance *tabApp = [[UITabBarAppearance alloc] init];
-    [tabApp configureWithDefaultBackground];
-    tabApp.backgroundEffect = barBlur;
-    tabApp.backgroundColor = [UIColor colorWithWhite:1.0 alpha:CBNGlassIsLiquid() ? 0.20 : 0.45];
-    tabApp.shadowColor = [UIColor clearColor];
+    [tabApp configureWithOpaqueBackground];
+    tabApp.backgroundColor = [UIColor colorWithRed:0.98 green:0.99 blue:1.0 alpha:1.0];
+    tabApp.shadowColor = [UIColor colorWithRed:0.78 green:0.84 blue:0.95 alpha:1.0];
     [UITabBar appearance].standardAppearance = tabApp;
     [UITabBar appearance].scrollEdgeAppearance = tabApp;
     [UITabBar appearance].tintColor = CBNBlue();
+    [UITabBar appearance].unselectedItemTintColor = [UIColor colorWithRed:0.48 green:0.54 blue:0.65 alpha:1.0];
 }
 
 static void CBNFill(UIView *sub, UIView *superView) {
@@ -139,6 +137,16 @@ static void CBNFill(UIView *sub, UIView *superView) {
     ]];
 }
 
+// 以 CAGradientLayer 作为 backing layer 的视图，随 Auto Layout 自动改变渐变尺寸
+@interface CBNGradientView : UIView
+@property (nonatomic, strong, readonly) CAGradientLayer *gradientLayer;
+@end
+
+@implementation CBNGradientView
++ (Class)layerClass { return [CAGradientLayer class]; }
+- (CAGradientLayer *)gradientLayer { return (CAGradientLayer *)self.layer; }
+@end
+
 static UILabel *MKLabel(NSString *text, CGFloat size, UIFontWeight weight, UIColor *color) {
     UILabel *l = [[UILabel alloc] init];
     l.text = text;
@@ -149,31 +157,30 @@ static UILabel *MKLabel(NSString *text, CGFloat size, UIFontWeight weight, UICol
     return l;
 }
 
-// 玻璃卡片：外容器负责柔和投影，内层 UIVisualEffectView 负责材质与高光边
+// 实色卡片：近白底色 + 蓝色顶饰条 + 淡蓝描边与柔和投影，清晰不透明
 static UIView *MKCard(UIStackView **outStack, CGFloat spacing, UIEdgeInsets insets) {
     UIView *card = [[UIView alloc] init];
-    card.backgroundColor = [UIColor clearColor];
-    card.layer.cornerRadius = 22.0;
-    card.layer.shadowColor = [UIColor colorWithRed:0.18 green:0.28 blue:0.48 alpha:0.13].CGColor;
+    card.backgroundColor = CBNCardBg();
+    card.layer.cornerRadius = 20.0;
+    card.layer.borderWidth = 1.0;
+    card.layer.borderColor = CBNCardBorder().CGColor;
+    card.layer.shadowColor = [UIColor colorWithRed:0.16 green:0.28 blue:0.55 alpha:0.14].CGColor;
     card.layer.shadowOffset = CGSizeMake(0, 8);
-    card.layer.shadowRadius = 20.0;
+    card.layer.shadowRadius = 18.0;
     card.layer.shadowOpacity = 1.0;
     card.translatesAutoresizingMaskIntoConstraints = NO;
 
-    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:CBNGlassEffect()];
-    glass.layer.cornerRadius = 22.0;
-    glass.layer.masksToBounds = YES;
-    glass.layer.borderWidth = 1.0;
-    glass.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:CBNGlassIsLiquid() ? 0.55 : 0.78].CGColor;
-    glass.translatesAutoresizingMaskIntoConstraints = NO;
-    [card addSubview:glass];
-    CBNFill(glass, card);
-
-    UIView *sheen = [[UIView alloc] init];
-    sheen.backgroundColor = [UIColor colorWithWhite:1.0 alpha:CBNGlassIsLiquid() ? 0.10 : 0.34];
-    sheen.translatesAutoresizingMaskIntoConstraints = NO;
-    [glass.contentView addSubview:sheen];
-    CBNFill(sheen, glass.contentView);
+    UIView *accent = [[UIView alloc] init];
+    accent.backgroundColor = CBNBlue();
+    accent.layer.cornerRadius = 2.0;
+    accent.translatesAutoresizingMaskIntoConstraints = NO;
+    [card addSubview:accent];
+    [NSLayoutConstraint activateConstraints:@[
+        [accent.topAnchor constraintEqualToAnchor:card.topAnchor constant:0],
+        [accent.leadingAnchor constraintEqualToAnchor:card.leadingAnchor constant:18],
+        [accent.widthAnchor constraintEqualToConstant:44],
+        [accent.heightAnchor constraintEqualToConstant:4]
+    ]];
 
     UIStackView *st = [[UIStackView alloc] init];
     st.axis = UILayoutConstraintAxisVertical;
@@ -182,46 +189,47 @@ static UIView *MKCard(UIStackView **outStack, CGFloat spacing, UIEdgeInsets inse
     st.layoutMargins = insets;
     st.layoutMarginsRelativeArrangement = YES;
     st.translatesAutoresizingMaskIntoConstraints = NO;
-    [glass.contentView addSubview:st];
-    CBNFill(st, glass.contentView);
+    [card addSubview:st];
+    CBNFill(st, card);
     if (outStack) *outStack = st;
     return card;
 }
 
-// 玻璃按钮：主按钮为蓝色通透玻璃，其余为白色通透玻璃
+// 实色按钮：主按钮蓝紫渐变，危险操作浅红底红字，其余按传入配色实心呈现
 static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius) {
-    UIButton *b = [UIButton buttonWithType:UIButtonTypeSystem];
+    UIButton *b = [UIButton buttonWithType:UIButtonTypeCustom];
     [b setTitle:title forState:UIControlStateNormal];
     [b setTitleColor:fg forState:UIControlStateNormal];
-    [b setTitleColor:[fg colorWithAlphaComponent:0.45] forState:UIControlStateHighlighted];
-    [b setTitleColor:[fg colorWithAlphaComponent:0.40] forState:UIControlStateDisabled];
+    [b setTitleColor:[fg colorWithAlphaComponent:0.55] forState:UIControlStateHighlighted];
+    [b setTitleColor:[fg colorWithAlphaComponent:0.45] forState:UIControlStateDisabled];
     b.titleLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
-    b.backgroundColor = [UIColor clearColor];
     b.layer.cornerRadius = radius;
     b.layer.borderWidth = 1.0;
-    b.layer.borderColor = [UIColor colorWithWhite:1.0 alpha:CBNGlassIsLiquid() ? 0.55 : 0.80].CGColor;
-    b.layer.shadowColor = [UIColor colorWithRed:0.18 green:0.28 blue:0.48 alpha:0.10].CGColor;
+    b.layer.shadowColor = [UIColor colorWithRed:0.16 green:0.28 blue:0.55 alpha:0.12].CGColor;
     b.layer.shadowOffset = CGSizeMake(0, 4);
-    b.layer.shadowRadius = 12.0;
+    b.layer.shadowRadius = 10.0;
     b.layer.shadowOpacity = 1.0;
     b.translatesAutoresizingMaskIntoConstraints = NO;
 
     BOOL primary = CBNColorIsBlue(bg);
-    UIVisualEffectView *glass = [[UIVisualEffectView alloc] initWithEffect:CBNGlassEffect()];
-    glass.userInteractionEnabled = NO;
-    glass.layer.cornerRadius = radius;
-    glass.layer.masksToBounds = YES;
-    glass.translatesAutoresizingMaskIntoConstraints = NO;
-    [b insertSubview:glass atIndex:0];
-    CBNFill(glass, b);
-
-    UIView *tint = [[UIView alloc] init];
-    tint.backgroundColor = primary
-        ? [UIColor colorWithRed:0.04 green:0.43 blue:0.95 alpha:CBNGlassIsLiquid() ? 0.76 : 0.86]
-        : [UIColor colorWithWhite:1.0 alpha:CBNGlassIsLiquid() ? 0.12 : 0.42];
-    tint.userInteractionEnabled = NO;
-    [glass.contentView addSubview:tint];
-    CBNFill(tint, glass.contentView);
+    CGFloat fr = 0, fgC = 0, fb = 0, fa = 0;
+    BOOL redText = [fg getRed:&fr green:&fgC blue:&fb alpha:&fa] && (fr > 0.60 && fgC < 0.40 && fb < 0.40);
+    b.backgroundColor = primary ? CBNBlue() : (redText ? [UIColor colorWithRed:1.00 green:0.93 blue:0.92 alpha:1.0] : bg);
+    b.layer.borderColor = primary ? [UIColor colorWithRed:0.06 green:0.28 blue:0.74 alpha:1.0].CGColor
+                                  : (redText ? [UIColor colorWithRed:0.96 green:0.76 blue:0.74 alpha:1.0].CGColor : CBNCardBorder().CGColor);
+    if (primary) {
+        CBNGradientView *grad = [[CBNGradientView alloc] init];
+        grad.userInteractionEnabled = NO;
+        grad.backgroundColor = [UIColor clearColor];
+        grad.gradientLayer.colors = @[(id)CBNBlue().CGColor, (id)CBNIndigo().CGColor];
+        grad.gradientLayer.startPoint = CGPointMake(0, 0);
+        grad.gradientLayer.endPoint = CGPointMake(1, 1);
+        grad.layer.cornerRadius = radius;
+        grad.layer.masksToBounds = YES;
+        grad.translatesAutoresizingMaskIntoConstraints = NO;
+        [b insertSubview:grad atIndex:0];
+        CBNFill(grad, b);
+    }
     return b;
 }
 
@@ -241,7 +249,7 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     self.view.backgroundColor = [UIColor clearColor];
     self.view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     self.navigationController.navigationBar.prefersLargeTitles = NO;
-    self.navigationController.navigationBar.tintColor = CBNBlue();
+    self.navigationController.navigationBar.tintColor = [UIColor whiteColor];
     [self.view addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onTapBg)]];
 
     UIScrollView *scroll = [[UIScrollView alloc] init];
@@ -412,7 +420,7 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
 }
 @end
 
-#pragma mark - 日志页（支持电脑数据线拉取说明与明文体检）
+#pragma mark - 日志页（仅保留执行日志与异常记录）
 
 @interface LogsViewController : UIViewController
 @end
@@ -423,7 +431,6 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     NSTimer *_timer;
     NSArray<NSDictionary *> *_sources;
     NSString *_lastShownText;
-    BOOL _busyDiag;
 }
 - (void)viewDidLoad {
     [super viewDidLoad];
@@ -431,9 +438,6 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     self.view.backgroundColor = [UIColor clearColor]; // 透出 window 玻璃光晕背景
     _sources = @[
         @{@"title": @"执行日志（engine_log.txt，电脑拉取主文件）", @"file": @"engine_log.txt"},
-        @{@"title": @"深度体检（deep_diag_latest.txt）", @"file": @"deep_diag_latest.txt"},
-        @{@"title": @"本次启动轨迹（boot_trace.log）", @"file": @"boot_trace.log"},
-        @{@"title": @"上次启动轨迹（boot_trace_prev.log）", @"file": @"boot_trace_prev.log"},
         @{@"title": @"异常记录（exception_last.txt）", @"file": @"exception_last.txt"}
     ];
 
@@ -442,7 +446,7 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     topWrap.translatesAutoresizingMaskIntoConstraints = NO;
     [self.view addSubview:topWrap];
 
-    _seg = [[UISegmentedControl alloc] initWithItems:@[@"执行", @"体检", @"本次", @"上次", @"异常"]];
+    _seg = [[UISegmentedControl alloc] initWithItems:@[@"执行", @"异常"]];
     _seg.selectedSegmentIndex = 0;
     [_seg addTarget:self action:@selector(onSegChanged) forControlEvents:UIControlEventValueChanged];
     _seg.translatesAutoresizingMaskIntoConstraints = NO;
@@ -463,14 +467,8 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     [bCopy.heightAnchor constraintEqualToConstant:36].active = YES;
     [bCopy addTarget:self action:@selector(onCopy) forControlEvents:UIControlEventTouchUpInside];
 
-    UIButton *bDiag = MKBtn(@"生成体检", [UIColor whiteColor], CBNBlue(), 10);
-    bDiag.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
-    bDiag.translatesAutoresizingMaskIntoConstraints = NO;
-    [bDiag.heightAnchor constraintEqualToConstant:36].active = YES;
-    [bDiag addTarget:self action:@selector(onRunDeepDiag) forControlEvents:UIControlEventTouchUpInside];
-
-    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[bRefresh, bCopy, bDiag]];
-    row.axis = UILayoutConstraintAxisHorizontal;
+    UIStackView *row = [[UIStackView alloc] initWithArrangedSubviews:@[bRefresh, bCopy]];
+    row.axis = UILayoutConstraintAxisVertical;
     row.distribution = UIStackViewDistributionFillEqually;
     row.spacing = 10;
     row.translatesAutoresizingMaskIntoConstraints = NO;
@@ -546,7 +544,7 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     __weak typeof(self) ws = self;
     _timer = [NSTimer scheduledTimerWithTimeInterval:1.5 repeats:YES block:^(NSTimer * _) {
         LogsViewController *s = ws;
-        if (!s || s->_busyDiag) return;
+        if (!s) return;
         [s reloadCurrentLog];
     }];
 }
@@ -561,7 +559,7 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     NSDictionary *src = _sources[_seg.selectedSegmentIndex];
     NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
     NSString *path = [docs stringByAppendingPathComponent:src[@"file"]];
-    NSString *txt = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"（暂无内容，执行一次操作或点「生成体检」后这里会有记录）";
+    NSString *txt = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil] ?: @"（暂无内容，执行一次操作后这里会有记录）";
     if (![txt isEqualToString:_lastShownText]) {
         BOOL bottom = (_tv.contentOffset.y + _tv.bounds.size.height >= _tv.contentSize.height - 80) || _lastShownText == nil;
         _lastShownText = txt;
@@ -578,23 +576,6 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     UIAlertController *a = [UIAlertController alertControllerWithTitle:@"已复制" message:@"日志已复制到剪贴板，可直接粘贴发送。" preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
-}
-- (void)onRunDeepDiag {
-    if (_busyDiag) return;
-    _busyDiag = YES;
-    _metaLabel.text = @"正在后台生成明文体检报告…";
-    __weak typeof(self) ws = self;
-    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        @try { [[StandaloneEngine sharedEngine] deepDiagnosticSnapshotGrant:YES]; } @catch (__unused NSException *ex) {}
-        dispatch_async(dispatch_get_main_queue(), ^{
-            LogsViewController *s = ws;
-            if (!s) return;
-            s->_busyDiag = NO;
-            s->_seg.selectedSegmentIndex = 1;
-            s->_lastShownText = nil;
-            [s reloadCurrentLog];
-        });
-    });
 }
 @end
 
@@ -659,6 +640,7 @@ static NSString *CBNGuideText(void) {
 @property (nonatomic, strong) NSArray<NSDictionary *> *entries;
 @property (nonatomic, strong) UIStackView *listStack;
 @property (nonatomic, strong) UILabel *pathLabel;
+@property (nonatomic, assign) NSInteger mode; // 0=校验结果, 1=目录浏览
 @end
 
 @implementation IPCCFileBrowserViewController
@@ -666,21 +648,28 @@ static NSString *CBNGuideText(void) {
 - (instancetype)initWithPath:(NSString *)path {
     self = [super init];
     if (self) {
-        _dirPath = path.length ? path : @"/private/var/mobile/Library/Carrier Bundles/Overlay";
+        if (path.length) {
+            _dirPath = path;
+            _mode = 1;
+        } else {
+            _dirPath = @"/private/var/mobile/Library/Carrier Bundles/Overlay";
+            _mode = 0;
+        }
     }
     return self;
 }
 
 - (void)viewDidLoad {
     [super viewDidLoad];
-    self.title = @"IPCC 目录";
+    self.title = @"校验写入 / 查看目录";
     self.view.backgroundColor = [UIColor clearColor]; // 透出 window 玻璃光晕背景
     self.view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     self.navigationController.navigationBar.prefersLargeTitles = NO;
-    self.navigationController.navigationBar.tintColor = CBNBlue();
+    self.navigationController.navigationBar.tintColor = [UIColor whiteColor];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(onReload)];
 
-    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"Overlay", @"BundleLinks", @"Carrier Bundles"]];
-    seg.selectedSegmentIndex = 0;
+    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"校验写入结果", @"Overlay", @"BundleLinks", @"Carrier Bundles"]];
+    seg.selectedSegmentIndex = self.mode;
     seg.translatesAutoresizingMaskIntoConstraints = NO;
     [seg addTarget:self action:@selector(onSegChanged:) forControlEvents:UIControlEventValueChanged];
     self.navigationItem.titleView = seg;
@@ -718,26 +707,99 @@ static NSString *CBNGuideText(void) {
     _listStack.translatesAutoresizingMaskIntoConstraints = NO;
     [root addArrangedSubview:_listStack];
 
-    [self reloadEntries];
+    [self reloadCurrent];
 }
+
+- (void)onReload { [self reloadCurrent]; }
 
 - (void)onSegChanged:(UISegmentedControl *)seg {
     NSArray *paths = @[
+        @"",
         @"/private/var/mobile/Library/Carrier Bundles/Overlay",
         @"/private/var/mobile/Library/Carrier Bundles/BundleLinks",
         @"/private/var/mobile/Library/Carrier Bundles"
     ];
     if (seg.selectedSegmentIndex < 0 || seg.selectedSegmentIndex >= paths.count) return;
-    self.dirPath = paths[seg.selectedSegmentIndex];
-    [self reloadEntries];
+    self.mode = seg.selectedSegmentIndex;
+    self.dirPath = paths[self.mode];
+    [self reloadCurrent];
+}
+
+- (void)reloadCurrent {
+    if (self.mode == 0) {
+        [self renderVerification];
+    } else {
+        [self reloadEntries];
+    }
+}
+
+- (void)clearList {
+    for (UIView *v in self.listStack.arrangedSubviews) {
+        [self.listStack removeArrangedSubview:v];
+        [v removeFromSuperview];
+    }
+}
+
+// 直接读取 Overlay 配置的 IMS 归属域，给出卡一 / 卡二写入校验结果
+- (void)renderVerification {
+    [self clearList];
+    self.pathLabel.text = @"正在读取卡 1 / 卡 2 的 Overlay IMS 归属域…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        StandaloneEngine *eng = [StandaloneEngine sharedEngine];
+        NSDictionary *overview = [eng ipccLockStatus];
+        NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
+        NSDictionary *s1 = [eng ipccSlotStatusForSlot:@"1" carrierType:[ud stringForKey:@"ipcc_slot_carrier_1"]];
+        NSDictionary *s2 = [eng ipccSlotStatusForSlot:@"2" carrierType:[ud stringForKey:@"ipcc_slot_carrier_2"]];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            NSArray *all = overview[@"profiles"] ?: @[];
+            NSInteger totalMatched = [overview[@"matchedCount"] integerValue];
+            BOOL locked = [overview[@"overlayLocked"] boolValue];
+            self.pathLabel.text = [NSString stringWithFormat:@"校验写入结果：共 %lu 份 Overlay · 归属域匹配 %ld 份 · 目录%@",
+                                   (unsigned long)all.count, (long)totalMatched, locked ? @"已锁定（0555 + uchg）" : @"未锁定"];
+            if (!all.count) {
+                UILabel *empty = MKLabel(@"未读取到任何 Overlay 配置。\n请确认已在卡贴程序加载 IPCC、App 已获得系统写入权限，并点右上角刷新重试。",
+                                         13, UIFontWeightRegular, [UIColor colorWithRed:0.78 green:0.22 blue:0.20 alpha:1.0]);
+                [self.listStack addArrangedSubview:empty];
+                return;
+            }
+            for (NSString *slot in @[@"1", @"2"]) {
+                NSDictionary *st = [slot isEqualToString:@"1"] ? s1 : s2;
+                NSArray *profiles = st[@"profiles"] ?: @[];
+                NSInteger matched = [st[@"matchedCount"] integerValue];
+                UIColor *tint = [slot isEqualToString:@"1"] ? CBNBlue() : CBNPurple();
+                UIStackView *cardStack = nil;
+                UIView *card = MKCard(&cardStack, 6, UIEdgeInsetsMake(14, 14, 14, 14));
+                UILabel *head = MKLabel([NSString stringWithFormat:@"卡 %@：%@", slot, st[@"carrierTitle"] ?: @"未识别"],
+                                        16, UIFontWeightBold, tint);
+                UILabel *sub = MKLabel([NSString stringWithFormat:@"%lu 份配置 · 已匹配 %ld 份 · 来源：%@",
+                                        (unsigned long)profiles.count, (long)matched, st[@"detectSource"] ?: @"未识别"],
+                                       12, UIFontWeightRegular, CBNSub());
+                [cardStack addArrangedSubview:head];
+                [cardStack addArrangedSubview:sub];
+                if (!profiles.count) {
+                    [cardStack addArrangedSubview:MKLabel(@"未找到该卡运营商对应的 Overlay 配置", 12, UIFontWeightRegular, CBNSub())];
+                }
+                for (NSDictionary *p in profiles) {
+                    BOOL ok = [p[@"matched"] boolValue];
+                    NSString *cur = [p[@"currentDomain"] length] ? p[@"currentDomain"] : @"（空）";
+                    NSString *line = [NSString stringWithFormat:@"%@\nMNC %@ · 实际 %@%@",
+                                      p[@"fileName"], p[@"mnc"], cur, ok ? @"  ✓ 已写入" : [NSString stringWithFormat:@"\n应为 %@", p[@"domain"]]];
+                    [cardStack addArrangedSubview:MKLabel(line, 12, UIFontWeightRegular, ok ? CBNGreen() : CBNInk())];
+                }
+                [self.listStack addArrangedSubview:card];
+            }
+        });
+    });
 }
 
 - (void)reloadEntries {
+    [self clearList];
     NSString *path = self.dirPath;
+    self.pathLabel.text = [NSString stringWithFormat:@"正在读取目录：%@…", path];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSArray *items = [[StandaloneEngine sharedEngine] ipccDirectoryEntriesAtPath:path];
         dispatch_async(dispatch_get_main_queue(), ^{
-            if (![self.dirPath isEqualToString:path]) return;
+            if (self.mode == 0 || ![self.dirPath isEqualToString:path]) return;
             [self renderEntries:items];
         });
     });
@@ -746,9 +808,12 @@ static NSString *CBNGuideText(void) {
 - (void)renderEntries:(NSArray<NSDictionary *> *)items {
     self.entries = items ?: @[];
     self.pathLabel.text = [NSString stringWithFormat:@"当前目录：%@\n共 %lu 项（点文件夹进入，点文件查看内容）", self.dirPath, (unsigned long)self.entries.count];
-    for (UIView *v in self.listStack.arrangedSubviews) {
-        [self.listStack removeArrangedSubview:v];
-        [v removeFromSuperview];
+    [self clearList];
+    if (!self.entries.count) {
+        UILabel *empty = MKLabel(@"目录列表为空或当前无权读取。\n可切到「校验写入结果」查看已写入的 IMS 归属域，或直接点右上角刷新重试。",
+                                 13, UIFontWeightRegular, [UIColor colorWithRed:0.78 green:0.22 blue:0.20 alpha:1.0]);
+        [self.listStack addArrangedSubview:empty];
+        return;
     }
     for (NSUInteger i = 0; i < self.entries.count; i++) {
         NSDictionary *e = self.entries[i];
@@ -795,10 +860,16 @@ static NSString *CBNGuideText(void) {
 #pragma mark - 18 Pro 锁定 IPCC 页面（全自动）
 
 @interface LockedIPCCViewController ()
-@property (nonatomic, strong) UIStackView *profileListStack;
 @property (nonatomic, strong) UILabel *statusLabel;
 @property (nonatomic, strong) UIButton *lockButton;
 @property (nonatomic, strong) UIButton *unlockButton;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UILabel *> *slotTitleLabels;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UILabel *> *slotStatusLabels;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UILabel *> *slotSubLabels;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIStackView *> *slotProfileStacks;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIButton *> *slotLockButtons;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, UIButton *> *slotChooseButtons;
+@property (nonatomic, strong) NSMutableDictionary<NSString *, NSString *> *slotCarrierTypes;
 @property (nonatomic, assign) BOOL busy;
 @end
 
@@ -810,8 +881,8 @@ static NSString *CBNGuideText(void) {
     self.view.backgroundColor = [UIColor clearColor]; // 透出 window 玻璃光晕背景
     self.view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     self.navigationController.navigationBar.prefersLargeTitles = NO;
-    self.navigationController.navigationBar.tintColor = CBNBlue();
-    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(onRefresh)];
+    self.navigationController.navigationBar.tintColor = [UIColor whiteColor];
+    self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithTitle:@"重新识别" style:UIBarButtonItemStylePlain target:self action:@selector(onRefresh)];
 
     UIScrollView *scroll = [[UIScrollView alloc] init];
     scroll.alwaysBounceVertical = YES;
@@ -838,20 +909,34 @@ static NSString *CBNGuideText(void) {
 
     UIStackView *infoStack = nil;
     UIView *card = MKCard(&infoStack, 10, UIEdgeInsetsMake(16, 16, 16, 16));
-    UILabel *title = MKLabel(@"全自动锁定 IPCC", 18, UIFontWeightBold, CBNInk());
-    _statusLabel = MKLabel(@"正在扫描设备配置…", 13, UIFontWeightRegular, CBNSub());
-    _profileListStack = [[UIStackView alloc] init];
-    _profileListStack.axis = UILayoutConstraintAxisVertical;
-    _profileListStack.spacing = 8;
-    _profileListStack.translatesAutoresizingMaskIntoConstraints = NO;
-    UILabel *note = MKLabel(@"前置条件：卡贴切模式后重启，屏幕显示英文运营商，两张卡均已在卡贴程序里加载 IPCC。\n\n本工具不破解运营商网络锁；执行前自动备份原配置，写入失败自动回滚。完成后需手动关机再开机生效。", 12, UIFontWeightRegular, CBNSub());
+    UILabel *title = MKLabel(@"双卡 IPCC 锁定", 18, UIFontWeightBold, CBNInk());
+    _statusLabel = MKLabel(@"正在自动识别卡一 / 卡二…", 13, UIFontWeightRegular, CBNSub());
+    UILabel *note = MKLabel(@"三步操作：\n① 自动识别卡一、卡二（SIM 识别码 → 系统配置软链 → 运营商名）；\n② 识别结果自动填到对应卡片，不准可点「指定运营商」手动改；\n③ 点「锁定卡 1 / 锁定卡 2」分别锁定，或点「一键锁定双卡」。\n\n说明：单卡锁定只改该卡运营商对应的 Overlay 配置；目录锁定（0555 + uchg）是系统级全局的，另一张卡的 IMS 配置不会被改写。若两张卡是同一家运营商，会共用同一批 Overlay。\n\n前置条件：卡贴切模式后重启，屏幕显示英文运营商，两张卡均已在卡贴程序里加载 IPCC。\n\n本工具不破解运营商网络锁；执行前自动备份原配置，写入失败自动回滚。完成后需手动关机再开机生效。", 12, UIFontWeightRegular, CBNSub());
     [infoStack addArrangedSubview:title];
     [infoStack addArrangedSubview:_statusLabel];
-    [infoStack addArrangedSubview:_profileListStack];
     [infoStack addArrangedSubview:note];
     [root addArrangedSubview:card];
 
-    _lockButton = MKBtn(@"一键锁定 IPCC", CBNBlue(), [UIColor whiteColor], 14);
+    UIButton *detectBtn = MKBtn(@"① 自动识别卡一 / 卡二（重新扫描）", [UIColor colorWithRed:0.30 green:0.58 blue:0.98 alpha:0.12], CBNBlue(), 10);
+    detectBtn.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightSemibold];
+    [detectBtn.heightAnchor constraintEqualToConstant:44].active = YES;
+    [detectBtn addTarget:self action:@selector(onRefresh) forControlEvents:UIControlEventTouchUpInside];
+    [root addArrangedSubview:detectBtn];
+
+    self.slotTitleLabels = [NSMutableDictionary dictionary];
+    self.slotStatusLabels = [NSMutableDictionary dictionary];
+    self.slotSubLabels = [NSMutableDictionary dictionary];
+    self.slotProfileStacks = [NSMutableDictionary dictionary];
+    self.slotLockButtons = [NSMutableDictionary dictionary];
+    self.slotChooseButtons = [NSMutableDictionary dictionary];
+    self.slotCarrierTypes = [NSMutableDictionary dictionary];
+    for (NSString *sl in @[@"1", @"2"]) {
+        self.slotCarrierTypes[sl] = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"ipcc_slot_carrier_%@", sl]] ?: @"";
+    }
+    [root addArrangedSubview:[self buildSlotCardForSlot:@"1"]];
+    [root addArrangedSubview:[self buildSlotCardForSlot:@"2"]];
+
+    _lockButton = MKBtn(@"一键锁定双卡 IPCC", CBNBlue(), [UIColor whiteColor], 14);
     [_lockButton.heightAnchor constraintEqualToConstant:50].active = YES;
     [_lockButton addTarget:self action:@selector(onLockTapped) forControlEvents:UIControlEventTouchUpInside];
     [root addArrangedSubview:_lockButton];
@@ -890,26 +975,206 @@ static NSString *CBNGuideText(void) {
     [self refreshStatus];
 }
 
+- (UIView *)buildSlotCardForSlot:(NSString *)slot {
+    UIStackView *st = nil;
+    UIView *card = MKCard(&st, 10, UIEdgeInsetsMake(16, 16, 16, 16));
+
+    UIView *headRow = [[UIView alloc] init];
+    headRow.translatesAutoresizingMaskIntoConstraints = NO;
+    [headRow.heightAnchor constraintEqualToConstant:32].active = YES;
+
+    UIColor *slotTint = [slot isEqualToString:@"1"] ? CBNBlue() : CBNPurple();
+    UILabel *badge = MKLabel([NSString stringWithFormat:@"卡 %@", slot], 14, UIFontWeightSemibold, slotTint);
+    badge.backgroundColor = [slotTint colorWithAlphaComponent:0.12];
+    badge.textAlignment = NSTextAlignmentCenter;
+    badge.layer.cornerRadius = 9;
+    badge.layer.borderWidth = 0.8;
+    badge.layer.borderColor = [slotTint colorWithAlphaComponent:0.35].CGColor;
+    badge.clipsToBounds = YES;
+    badge.translatesAutoresizingMaskIntoConstraints = NO;
+    [badge.widthAnchor constraintEqualToConstant:46].active = YES;
+    [badge.heightAnchor constraintEqualToConstant:26].active = YES;
+
+    UILabel *titleL = MKLabel(@"识别中…", 19, UIFontWeightBold, CBNInk());
+    self.slotTitleLabels[slot] = titleL;
+    [headRow addSubview:badge];
+    [headRow addSubview:titleL];
+    [NSLayoutConstraint activateConstraints:@[
+        [badge.leadingAnchor constraintEqualToAnchor:headRow.leadingAnchor],
+        [badge.centerYAnchor constraintEqualToAnchor:headRow.centerYAnchor],
+        [titleL.leadingAnchor constraintEqualToAnchor:badge.trailingAnchor constant:10],
+        [titleL.centerYAnchor constraintEqualToAnchor:headRow.centerYAnchor],
+        [titleL.trailingAnchor constraintLessThanOrEqualToAnchor:headRow.trailingAnchor]
+    ]];
+    [st addArrangedSubview:headRow];
+
+    UILabel *subL = MKLabel(@"SIM 识别码：读取中…", 12, UIFontWeightRegular, CBNSub());
+    self.slotSubLabels[slot] = subL;
+    [st addArrangedSubview:subL];
+
+    UIButton *choose = MKBtn(@"自动识别中…（点此指定运营商）", [UIColor colorWithRed:0.30 green:0.58 blue:0.98 alpha:0.12], CBNBlue(), 9);
+    choose.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightSemibold];
+    [choose.heightAnchor constraintEqualToConstant:34].active = YES;
+    choose.tag = [slot isEqualToString:@"1"] ? 21 : 22;
+    [choose addTarget:self action:@selector(onChooseSlotCarrierTapped:) forControlEvents:UIControlEventTouchUpInside];
+    self.slotChooseButtons[slot] = choose;
+    [st addArrangedSubview:choose];
+
+    UILabel *statusL = MKLabel(@"配置状态：查询中…", 14, UIFontWeightSemibold, CBNSub());
+    self.slotStatusLabels[slot] = statusL;
+    [st addArrangedSubview:statusL];
+
+    UIStackView *plistStack = [[UIStackView alloc] init];
+    plistStack.axis = UILayoutConstraintAxisVertical;
+    plistStack.spacing = 6;
+    self.slotProfileStacks[slot] = plistStack;
+    [st addArrangedSubview:plistStack];
+
+    UIStackView *btnRow = [[UIStackView alloc] init];
+    btnRow.axis = UILayoutConstraintAxisVertical;
+    btnRow.spacing = 10;
+    btnRow.distribution = UIStackViewDistributionFillEqually;
+    btnRow.translatesAutoresizingMaskIntoConstraints = NO;
+
+    UIButton *lock = MKBtn([NSString stringWithFormat:@"锁定卡 %@", slot], CBNBlue(), [UIColor whiteColor], 10);
+    lock.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightSemibold];
+    [lock.heightAnchor constraintEqualToConstant:42].active = YES;
+    lock.tag = [slot isEqualToString:@"1"] ? 1 : 2;
+    [lock addTarget:self action:@selector(onLockSlotTapped:) forControlEvents:UIControlEventTouchUpInside];
+    self.slotLockButtons[slot] = lock;
+
+    UIButton *restore = MKBtn([NSString stringWithFormat:@"恢复卡 %@", slot], [UIColor whiteColor], CBNInk(), 10);
+    restore.titleLabel.font = [UIFont systemFontOfSize:13 weight:UIFontWeightMedium];
+    [restore.heightAnchor constraintEqualToConstant:42].active = YES;
+    restore.tag = [slot isEqualToString:@"1"] ? 11 : 12;
+    [restore addTarget:self action:@selector(onRestoreSlotTapped:) forControlEvents:UIControlEventTouchUpInside];
+
+    [btnRow addArrangedSubview:lock];
+    [btnRow addArrangedSubview:restore];
+    [st addArrangedSubview:btnRow];
+    return card;
+}
+
+- (NSString *)selectedCarrierTypeForSlot:(NSString *)slot {
+    return self.slotCarrierTypes[slot] ?: @"";
+}
+
 - (void)refreshStatus {
     if (self.busy) return;
+    NSString *c1 = [self selectedCarrierTypeForSlot:@"1"];
+    NSString *c2 = [self selectedCarrierTypeForSlot:@"2"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSDictionary *st = [[StandaloneEngine sharedEngine] ipccLockStatus];
+        StandaloneEngine *eng = [StandaloneEngine sharedEngine];
+        NSDictionary *detected = [eng ipccAutoDetectSlots];
+        NSDictionary *s1 = [eng ipccSlotStatusForSlot:@"1" carrierType:c1];
+        NSDictionary *s2 = [eng ipccSlotStatusForSlot:@"2" carrierType:c2];
+        NSDictionary *st = [eng ipccLockStatus];
         dispatch_async(dispatch_get_main_queue(), ^{
-            [self applyStatus:st];
+            [self applyOverview:st];
+            [self applySlotStatus:s1 forSlot:@"1" detected:detected[@"1"]];
+            [self applySlotStatus:s2 forSlot:@"2" detected:detected[@"2"]];
+            self.unlockButton.enabled = !self.busy && [st[@"overlayLocked"] boolValue];
         });
     });
 }
 
-- (void)applyStatus:(NSDictionary *)st {
+- (void)onChooseSlotCarrierTapped:(UIButton *)sender {
+    if (self.busy) return;
+    NSString *slot = (sender.tag == 21) ? @"1" : @"2";
+    NSString *cur = [self selectedCarrierTypeForSlot:slot];
+    NSString *autoTitle = @"自动识别（跟随 SIM / 系统软链）";
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"卡 %@ 填入运营商", slot]
+                                                              message:@"自动识别结果会填到本卡；若识别不到或识别不准，手动选择后点「锁定卡 X」即可只锁这张卡。"
+                                                       preferredStyle:UIAlertControllerStyleActionSheet];
+    NSArray *pairs = @[
+        @[@"中国移动", @"cmcc"],
+        @[@"中国联通", @"unicom"],
+        @[@"中国电信", @"telecom"],
+        @[@"中国广电", @"cbn"]
+    ];
+    [a addAction:[UIAlertAction actionWithTitle:(cur.length ? autoTitle : [autoTitle stringByAppendingString:@"  ✓"])
+                                       style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+        self.slotCarrierTypes[slot] = @"";
+        [[NSUserDefaults standardUserDefaults] setObject:@"" forKey:[NSString stringWithFormat:@"ipcc_slot_carrier_%@", slot]];
+        [[NSUserDefaults standardUserDefaults] synchronize];
+        [self refreshStatus];
+    }]];
+    for (NSArray *p in pairs) {
+        NSString *name = p[0], *val = p[1];
+        NSString *display = [cur isEqualToString:val] ? [NSString stringWithFormat:@"%@  ✓", name] : name;
+        [a addAction:[UIAlertAction actionWithTitle:display style:UIAlertActionStyleDefault handler:^(UIAlertAction * _Nonnull action) {
+            self.slotCarrierTypes[slot] = val;
+            [[NSUserDefaults standardUserDefaults] setObject:val forKey:[NSString stringWithFormat:@"ipcc_slot_carrier_%@", slot]];
+            [[NSUserDefaults standardUserDefaults] synchronize];
+            [self refreshStatus];
+        }]];
+    }
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    a.popoverPresentationController.sourceView = sender;
+    a.popoverPresentationController.sourceRect = sender.bounds;
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)applyOverview:(NSDictionary *)st {
     NSArray *profiles = st[@"profiles"] ?: @[];
     BOOL locked = [st[@"overlayLocked"] boolValue];
     NSInteger matched = [st[@"matchedCount"] integerValue];
-    self.statusLabel.text = [NSString stringWithFormat:@"扫描到 %lu 份 Overlay 配置 · IMS 归属域已匹配 %ld 份 · 目录%@",
+    self.statusLabel.text = [NSString stringWithFormat:@"共扫描到 %lu 份 Overlay 配置 · IMS 归属域已匹配 %ld 份 · 目录%@",
                              (unsigned long)profiles.count, (long)matched, locked ? @"已锁定（0555 + uchg）" : @"未锁定"];
     self.statusLabel.textColor = locked ? CBNGreen() : CBNSub();
+}
 
-    for (UIView *v in self.profileListStack.arrangedSubviews) {
-        [self.profileListStack removeArrangedSubview:v];
+- (void)applySlotStatus:(NSDictionary *)st forSlot:(NSString *)slot detected:(NSDictionary *)det {
+    if (![st isKindOfClass:[NSDictionary class]]) return;
+    NSString *title = st[@"carrierTitle"] ?: @"未识别";
+    NSString *sim = st[@"simMccmnc"] ?: @"";
+    NSString *link = st[@"linkMccmnc"] ?: @"";
+    NSString *sysName = st[@"carrierName"] ?: @"";
+    NSString *source = st[@"detectSource"] ?: @"";
+    NSString *forced = st[@"forcedType"] ?: @"";
+    ((UILabel *)self.slotTitleLabels[slot]).text = title;
+
+    NSMutableString *sub = [NSMutableString string];
+    if (source.length) [sub appendFormat:@"来源：%@", source];
+    if (sim.length) [sub appendFormat:@" · SIM %@", sim];
+    else if (link.length) [sub appendFormat:@" · 软链 %@", link];
+    if (sysName.length && ![sysName isEqualToString:title]) {
+        [sub appendFormat:@" · 系统显示 %@", sysName];
+    }
+    ((UILabel *)self.slotSubLabels[slot]).text = sub.length ? sub : @"未读到 SIM / 软链信息，请点下方按钮手动指定运营商";
+
+    UIButton *choose = self.slotChooseButtons[slot];
+    NSString *autoName = (det && [det[@"carrierType"] length]) ? det[@"carrierTitle"] : @"未识别";
+    if (forced.length) {
+        [choose setTitle:[NSString stringWithFormat:@"已填到卡 %@：%@（手动指定）· 点此更改", slot, title]
+                forState:UIControlStateNormal];
+    } else if ([det[@"carrierType"] length]) {
+        [choose setTitle:[NSString stringWithFormat:@"已填到卡 %@：%@（自动识别）· 点此更改", slot, autoName]
+                forState:UIControlStateNormal];
+    } else {
+        [choose setTitle:[NSString stringWithFormat:@"卡 %@ 未识别 · 点此手动指定运营商", slot]
+                forState:UIControlStateNormal];
+    }
+
+    NSArray *profiles = st[@"profiles"] ?: @[];
+    NSInteger matched = [st[@"matchedCount"] integerValue];
+    BOOL locked = [st[@"overlayLocked"] boolValue];
+    UILabel *statusL = (UILabel *)self.slotStatusLabels[slot];
+    if (!profiles.count) {
+        statusL.text = @"○ 未找到该卡对应的 Overlay 配置";
+        statusL.textColor = CBNSub();
+    } else if (matched == (NSInteger)profiles.count && locked) {
+        statusL.text = [NSString stringWithFormat:@"● 已锁定 · %lu 份配置已写入 IMS 归属域", (unsigned long)profiles.count];
+        statusL.textColor = CBNGreen();
+    } else {
+        statusL.text = [NSString stringWithFormat:@"○ 待锁定 · IMS 归属域已匹配 %ld/%lu 份 · 目录%@",
+                        (long)matched, (unsigned long)profiles.count, locked ? @"已锁定" : @"未锁定"];
+        statusL.textColor = [UIColor colorWithRed:0.85 green:0.50 blue:0.06 alpha:1.0];
+    }
+
+    UIStackView *ps = self.slotProfileStacks[slot];
+    for (UIView *v in ps.arrangedSubviews) {
+        [ps removeArrangedSubview:v];
         [v removeFromSuperview];
     }
     for (NSDictionary *p in profiles) {
@@ -917,31 +1182,89 @@ static NSString *CBNGuideText(void) {
         NSString *line = [NSString stringWithFormat:@"%@\nMNC %@ · 归属域 %@%@",
                           p[@"fileName"], p[@"mnc"], p[@"domain"], ok ? @"  ✓ 已写入" : @"  · 待写入"];
         UILabel *l = MKLabel(line, 12, UIFontWeightRegular, ok ? CBNGreen() : CBNInk());
-        [self.profileListStack addArrangedSubview:l];
+        [ps addArrangedSubview:l];
     }
-    self.lockButton.enabled = !self.busy;
-    self.unlockButton.enabled = !self.busy && locked;
 }
 
 - (void)setBusy:(BOOL)busy title:(NSString *)title {
     [self.lockButton setTitle:(busy ? @"正在执行全自动锁定…" : title) forState:UIControlStateNormal];
     self.lockButton.enabled = !busy;
     self.unlockButton.enabled = !busy;
+    for (NSString *slot in @[@"1", @"2"]) {
+        ((UIButton *)self.slotLockButtons[slot]).enabled = !busy;
+        ((UIButton *)self.slotChooseButtons[slot]).enabled = !busy;
+    }
+}
+
+- (void)onLockSlotTapped:(UIButton *)sender {
+    if (self.busy) return;
+    NSString *slot = (sender.tag == 1) ? @"1" : @"2";
+    self.busy = YES;
+    [self setBusy:YES title:@"一键锁定双卡 IPCC"];
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSError *err = nil;
+        StandaloneEngine *eng = [StandaloneEngine sharedEngine];
+        NSString *type = [self selectedCarrierTypeForSlot:slot];
+        BOOL ok = [eng lockIPCCForSlot:slot carrierType:type error:&err];
+        NSString *carrier = type.length ? [eng carrierTitleForType:type] : @"";
+        dispatch_async(dispatch_get_main_queue(), ^{
+            self.busy = NO;
+            [self setBusy:NO title:@"一键锁定双卡 IPCC"];
+            [self refreshStatus];
+            [self showAlert:(ok ? [NSString stringWithFormat:@"卡 %@ 锁定完成", slot]
+                                : [NSString stringWithFormat:@"卡 %@ 锁定失败", slot])
+                        msg:(ok ? [NSString stringWithFormat:@"本次只写入卡 %@（%@）对应运营商的 Overlay 配置，另一张卡的配置未被改写；目录已锁定。\n请手动关机再开机生效；如需操作卡贴菜单或恢复配置，请先点「解锁目录」。", slot, carrier.length ? carrier : @"自动识别"]
+                             : (err.localizedDescription ?: @"未知错误"))];
+        });
+    });
+}
+
+- (void)onRestoreSlotTapped:(UIButton *)sender {
+    if (self.busy) return;
+    NSString *slot = (sender.tag == 11) ? @"1" : @"2";
+    UIAlertController *confirm = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"恢复卡 %@ 默认", slot]
+                                                                     message:[NSString stringWithFormat:@"将清除卡 %@ 对应配置里全自动写入的 IMS 注册代码（优先按最近备份原样还原），并解锁 Overlay 目录。确定继续？", slot]
+                                                              preferredStyle:UIAlertControllerStyleAlert];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [confirm addAction:[UIAlertAction actionWithTitle:@"确定恢复" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
+        self.busy = YES;
+        [self setBusy:YES title:@"一键锁定双卡 IPCC"];
+        dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+            NSError *err = nil;
+            NSString *type = [self selectedCarrierTypeForSlot:slot];
+            BOOL ok = [[StandaloneEngine sharedEngine] restoreDefaultIPCCForSlot:slot carrierType:type error:&err];
+            dispatch_async(dispatch_get_main_queue(), ^{
+                self.busy = NO;
+                [self setBusy:NO title:@"一键锁定双卡 IPCC"];
+                [self showAlert:(ok ? [NSString stringWithFormat:@"卡 %@ 已恢复默认", slot]
+                                    : [NSString stringWithFormat:@"卡 %@ 恢复失败", slot])
+                            msg:(ok ? [NSString stringWithFormat:@"卡 %@ 自动写入的 IMS 注册代码已清除，Overlay 目录已解锁。如需生效请手动关机再开机。", slot]
+                                 : (err.localizedDescription ?: @"未知错误"))];
+                [self refreshStatus];
+            });
+        });
+    }]];
+    [self presentViewController:confirm animated:YES completion:nil];
 }
 
 - (void)onLockTapped {
     if (self.busy) return;
     self.busy = YES;
-    [self setBusy:YES title:@"一键锁定 IPCC"];
+    [self setBusy:YES title:@"一键锁定双卡 IPCC"];
+    NSString *c1 = [self selectedCarrierTypeForSlot:@"1"];
+    NSString *c2 = [self selectedCarrierTypeForSlot:@"2"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-        NSError *err = nil;
-        BOOL ok = [[StandaloneEngine sharedEngine] lockIPCCWithError:&err];
+        StandaloneEngine *eng = [StandaloneEngine sharedEngine];
+        NSError *e1 = nil, *e2 = nil;
+        BOOL ok1 = [eng lockIPCCForSlot:@"1" carrierType:c1 error:&e1];
+        BOOL ok2 = [eng lockIPCCForSlot:@"2" carrierType:c2 error:&e2];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.busy = NO;
-            [self setBusy:NO title:@"一键锁定 IPCC"];
-            [self showAlert:(ok ? @"锁定完成" : @"锁定失败")
-                        msg:(ok ? @"IMS 注册代码已写入全部 Overlay 配置并锁定目录。\n请手动关机再开机生效；如需操作卡贴菜单或恢复配置，请先点「解锁目录」。"
-                             : (err.localizedDescription ?: @"未知错误"))];
+            [self setBusy:NO title:@"一键锁定双卡 IPCC"];
+            NSString *msg = [NSString stringWithFormat:@"卡 1：%@%@\n卡 2：%@%@\n\n请手动关机再开机生效；如需操作卡贴菜单或恢复配置，请先点「解锁目录」。",
+                             ok1 ? @"已按填入运营商锁定" : @"未锁定", ok1 ? @"" : [NSString stringWithFormat:@"（%@）", e1.localizedDescription ?: @"未知错误"],
+                             ok2 ? @"已按填入运营商锁定" : @"未锁定", ok2 ? @"" : [NSString stringWithFormat:@"（%@）", e2.localizedDescription ?: @"未知错误"]];
+            [self showAlert:(ok1 && ok2 ? @"双卡锁定完成" : @"双卡锁定结果") msg:msg];
             [self refreshStatus];
         });
     });
@@ -950,13 +1273,13 @@ static NSString *CBNGuideText(void) {
 - (void)onUnlockTapped {
     if (self.busy) return;
     self.busy = YES;
-    [self setBusy:YES title:@"一键锁定 IPCC"];
+    [self setBusy:YES title:@"一键锁定双卡 IPCC"];
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         NSError *err = nil;
         BOOL ok = [[StandaloneEngine sharedEngine] unlockIPCCWithError:&err];
         dispatch_async(dispatch_get_main_queue(), ^{
             self.busy = NO;
-            [self setBusy:NO title:@"一键锁定 IPCC"];
+            [self setBusy:NO title:@"一键锁定双卡 IPCC"];
             [self showAlert:(ok ? @"已解锁" : @"解锁失败") msg:(ok ? @"Overlay 目录已恢复可写，现在可以使用卡贴菜单或恢复配置。" : (err.localizedDescription ?: @"未知错误"))];
             [self refreshStatus];
         });
@@ -971,14 +1294,19 @@ static NSString *CBNGuideText(void) {
     [confirm addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
     [confirm addAction:[UIAlertAction actionWithTitle:@"确定恢复" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _Nonnull action) {
         self.busy = YES;
-        [self setBusy:YES title:@"一键锁定 IPCC"];
+        [self setBusy:YES title:@"一键锁定双卡 IPCC"];
         dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
-            NSError *err = nil;
-            BOOL ok = [[StandaloneEngine sharedEngine] restoreDefaultIPCCWithError:&err];
+            StandaloneEngine *eng = [StandaloneEngine sharedEngine];
+            NSError *e1 = nil, *e2 = nil;
+            BOOL ok1 = [eng restoreDefaultIPCCForSlot:@"1" carrierType:[self selectedCarrierTypeForSlot:@"1"] error:&e1];
+            BOOL ok2 = [eng restoreDefaultIPCCForSlot:@"2" carrierType:[self selectedCarrierTypeForSlot:@"2"] error:&e2];
             dispatch_async(dispatch_get_main_queue(), ^{
                 self.busy = NO;
-                [self setBusy:NO title:@"一键锁定 IPCC"];
-                [self showAlert:(ok ? @"已恢复默认" : @"恢复失败") msg:(ok ? @"自动写入的 IMS 注册代码已清除，Overlay 目录已解锁。如需生效请手动关机再开机。" : (err.localizedDescription ?: @"未知错误"))];
+                [self setBusy:NO title:@"一键锁定双卡 IPCC"];
+                [self showAlert:@"恢复默认结果"
+                            msg:[NSString stringWithFormat:@"卡 1：%@\n卡 2：%@\n\nOverlay 目录已解锁。如需生效请手动关机再开机。",
+                                 ok1 ? @"已恢复" : [NSString stringWithFormat:@"未恢复（%@）", e1.localizedDescription ?: @"无匹配配置"],
+                                 ok2 ? @"已恢复" : [NSString stringWithFormat:@"未恢复（%@）", e2.localizedDescription ?: @"无匹配配置"]]];
                 [self refreshStatus];
             });
         });
@@ -994,6 +1322,93 @@ static NSString *CBNGuideText(void) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleCancel handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
+}
+
+@end
+
+#pragma mark - 内置一键测速（基于 Cloudflare 公共测速节点，无需第三方库）
+
+@interface CBNSpeedTester : NSObject
++ (void)startWithProgress:(void (^)(NSString *stage))onStage
+               completion:(void (^)(double downMbps, double upMbps, double latencyMs, NSString *error))completion;
+@end
+
+@implementation CBNSpeedTester
+
++ (void)startWithProgress:(void (^)(NSString *stage))onStage
+               completion:(void (^)(double downMbps, double upMbps, double latencyMs, NSString *error))completion {
+    NSURLSessionConfiguration *cfg = [NSURLSessionConfiguration ephemeralSessionConfiguration];
+    cfg.timeoutIntervalForRequest = 20.0;
+    cfg.timeoutIntervalForResource = 35.0;
+    cfg.requestCachePolicy = NSURLRequestReloadIgnoringLocalCacheData;
+    cfg.HTTPMaximumConnectionsPerHost = 1;
+    NSURLSession *session = [NSURLSession sessionWithConfiguration:cfg];
+
+    __block double gLatency = 0, gDown = 0, gUp = 0;
+    NSMutableArray<NSString *> *errors = [NSMutableArray array];
+    void (^done)(void) = ^{
+        [session finishTasksAndInvalidate];
+        NSString *err = nil;
+        if (gDown <= 0 && gUp <= 0) {
+            err = [NSString stringWithFormat:@"测速节点暂时无法连接（%@），请检查当前网络后重试",
+                   errors.count ? [errors componentsJoinedByString:@"；"] : @"无响应"];
+        }
+        if (completion) completion(gDown, gUp, gLatency, err);
+    };
+
+    NSURL *pingURL = [NSURL URLWithString:@"https://speed.cloudflare.com/__down?bytes=0"];
+    NSURL *downURL = [NSURL URLWithString:@"https://speed.cloudflare.com/__down?bytes=10485760"];
+    NSURL *upURL   = [NSURL URLWithString:@"https://speed.cloudflare.com/__up"];
+
+    if (onStage) onStage(@"① 测试延迟…");
+    CFAbsoluteTime tPing = CFAbsoluteTimeGetCurrent();
+    NSURLSessionDataTask *pingTask = [session dataTaskWithRequest:
+        [NSURLRequest requestWithURL:pingURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:12]
+        completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable resp, NSError * _Nullable error) {
+        (void)data; (void)resp;
+        double dt = CFAbsoluteTimeGetCurrent() - tPing;
+        if (!error && dt > 0) gLatency = dt * 1000.0;
+        else [errors addObject:@"延迟探测失败"];
+
+        if (onStage) onStage(@"② 测试下载速度…");
+        CFAbsoluteTime tDown = CFAbsoluteTimeGetCurrent();
+        NSURLSessionDataTask *downTask = [session dataTaskWithRequest:
+            [NSURLRequest requestWithURL:downURL cachePolicy:NSURLRequestReloadIgnoringLocalCacheData timeoutInterval:25]
+            completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable resp, NSError * _Nullable error) {
+            (void)resp;
+            double dtDown = CFAbsoluteTimeGetCurrent() - tDown;
+            NSUInteger bytes = data.length;
+            if (!error && bytes > 0 && dtDown > 0.001) {
+                gDown = (double)bytes * 8.0 / dtDown / 1000000.0;
+            } else {
+                [errors addObject:error.localizedDescription ?: @"下载测试失败"];
+            }
+
+            if (onStage) onStage(@"③ 测试上传速度…");
+            NSMutableData *payload = [NSMutableData dataWithLength:5 * 1024 * 1024];
+            arc4random_buf(payload.mutableBytes, payload.length);
+            NSMutableURLRequest *upReq = [NSMutableURLRequest requestWithURL:upURL
+                                                                cachePolicy:NSURLRequestReloadIgnoringLocalCacheData
+                                                            timeoutInterval:25];
+            upReq.HTTPMethod = @"POST";
+            [upReq setValue:@"application/octet-stream" forHTTPHeaderField:@"Content-Type"];
+            CFAbsoluteTime tUp = CFAbsoluteTimeGetCurrent();
+            NSURLSessionUploadTask *upTask = [session uploadTaskWithRequest:upReq fromData:payload
+                completionHandler:^(NSData * _Nullable data, NSURLResponse * _Nullable resp, NSError * _Nullable error) {
+                (void)data; (void)resp;
+                double dtUp = CFAbsoluteTimeGetCurrent() - tUp;
+                if (!error && dtUp > 0.001) {
+                    gUp = (double)payload.length * 8.0 / dtUp / 1000000.0;
+                } else {
+                    [errors addObject:error.localizedDescription ?: @"上传测试失败"];
+                }
+                done();
+            }];
+            [upTask resume];
+        }];
+        [downTask resume];
+    }];
+    [pingTask resume];
 }
 
 @end
@@ -1017,6 +1432,8 @@ static NSString *CBNGuideText(void) {
     BOOL _refreshInFlight;
     BOOL _autoWarmTried;
     NSTimer *_statusTimer;
+    UILabel *_speedResultLabel;
+    UIButton *_speedButton;
 }
 
 - (void)viewDidLoad {
@@ -1026,7 +1443,7 @@ static NSString *CBNGuideText(void) {
     self.view.backgroundColor = [UIColor clearColor]; // 透出 window 玻璃光晕背景
     self.view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
     self.navigationController.navigationBar.prefersLargeTitles = NO;
-    self.navigationController.navigationBar.tintColor = CBNBlue();
+    self.navigationController.navigationBar.tintColor = [UIColor whiteColor];
 
     eng = [StandaloneEngine sharedEngine];
     [eng startUsbPolling];
@@ -1174,13 +1591,31 @@ static NSString *CBNGuideText(void) {
     guideCard.accessibilityHint = @"点击查看常见问题与电话排查方法";
     [_rootStack addArrangedSubview:guideCard];
 
+    // 一键测速卡（实色卡片，使用系统原生网络请求，无需第三方 SDK）
+    UIStackView *speedStack = nil;
+    UIView *speedCard = MKCard(&speedStack, 10, UIEdgeInsetsMake(16, 16, 16, 16));
+    UILabel *speedTitle = MKLabel(@"⚡ 一键测速", 18, UIFontWeightBold, CBNInk());
+    UILabel *speedTip = MKLabel(@"检测当前网络实际延迟、下载与上传速度（移动数据 / Wi-Fi 均可）", 12, UIFontWeightRegular, CBNSub());
+    _speedResultLabel = MKLabel(@"点击下方按钮开始测速", 15, UIFontWeightSemibold, CBNBlue());
+    [speedStack addArrangedSubview:speedTitle];
+    [speedStack addArrangedSubview:speedTip];
+    [speedStack addArrangedSubview:_speedResultLabel];
+
+    _speedButton = MKBtn(@"⚡ 一键测速", CBNBlue(), [UIColor whiteColor], 12);
+    _speedButton.titleLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+    [_speedButton.heightAnchor constraintEqualToConstant:46].active = YES;
+    [_speedButton addTarget:self action:@selector(onSpeedTapped) forControlEvents:UIControlEventTouchUpInside];
+    [speedStack addArrangedSubview:_speedButton];
+    [_rootStack addArrangedSubview:speedCard];
+
     UIButton *bLogs = MKBtn(@"运行日志 / 调试", [UIColor whiteColor], CBNInk(), 14);
     bLogs.titleLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightMedium];
     [bLogs.heightAnchor constraintEqualToConstant:44].active = YES;
     [bLogs addTarget:self action:@selector(onOpenLogs) forControlEvents:UIControlEventTouchUpInside];
     [_rootStack addArrangedSubview:bLogs];
 
-    UILabel *ver = MKLabel(@"v1.0.0 · 支持移动 / 广电 / 联通 / 电信", 12, UIFontWeightRegular, [UIColor colorWithWhite:0.62 alpha:1]);
+    NSString *verStr = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.0";
+    UILabel *ver = MKLabel([NSString stringWithFormat:@"v%@ · 支持移动 / 广电 / 联通 / 电信", verStr], 12, UIFontWeightRegular, [UIColor colorWithWhite:0.62 alpha:1]);
     ver.textAlignment = NSTextAlignmentCenter;
     [_rootStack addArrangedSubview:ver];
 }
@@ -1196,12 +1631,13 @@ static NSString *CBNGuideText(void) {
     headRow.translatesAutoresizingMaskIntoConstraints = NO;
     [headRow.heightAnchor constraintEqualToConstant:32].active = YES;
 
-    UILabel *slotBadge = MKLabel([NSString stringWithFormat:@"卡 %@", slot], 14, UIFontWeightSemibold, CBNBlue());
-    slotBadge.backgroundColor = [UIColor colorWithRed:0.30 green:0.58 blue:0.98 alpha:0.14];
+    UIColor *slotTint = [slot isEqualToString:@"1"] ? CBNBlue() : CBNPurple();
+    UILabel *slotBadge = MKLabel([NSString stringWithFormat:@"卡 %@", slot], 14, UIFontWeightSemibold, slotTint);
+    slotBadge.backgroundColor = [slotTint colorWithAlphaComponent:0.12];
     slotBadge.textAlignment = NSTextAlignmentCenter;
     slotBadge.layer.cornerRadius = 9;
     slotBadge.layer.borderWidth = 0.8;
-    slotBadge.layer.borderColor = [UIColor colorWithRed:0.30 green:0.58 blue:0.98 alpha:0.30].CGColor;
+    slotBadge.layer.borderColor = [slotTint colorWithAlphaComponent:0.35].CGColor;
     slotBadge.clipsToBounds = YES;
     slotBadge.translatesAutoresizingMaskIntoConstraints = NO;
     [slotBadge.widthAnchor constraintEqualToConstant:46].active = YES;
@@ -1242,9 +1678,9 @@ static NSString *CBNGuideText(void) {
     box.subStatusLabel = subL;
     [st addArrangedSubview:subL];
 
-    // 按钮行：开启 5G/5GA + 恢复配置
+    // 按钮行：开启 5G/5GA + 恢复配置（竖向上下排列）
     UIStackView *btnRow = [[UIStackView alloc] init];
-    btnRow.axis = UILayoutConstraintAxisHorizontal;
+    btnRow.axis = UILayoutConstraintAxisVertical;
     btnRow.spacing = 10;
     btnRow.distribution = UIStackViewDistributionFillEqually;
     btnRow.translatesAutoresizingMaskIntoConstraints = NO;
@@ -1681,6 +2117,36 @@ static NSString *CBNGuideText(void) {
     UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
     [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
     [self presentViewController:a animated:YES completion:nil];
+}
+
+#pragma mark - 一键测速
+
+- (void)onSpeedTapped {
+    if (!_speedButton.enabled) return;
+    _speedButton.enabled = NO;
+    _speedResultLabel.textColor = CBNSub();
+    _speedResultLabel.text = @"① 测试延迟…";
+    __weak typeof(self) ws = self;
+    [CBNSpeedTester startWithProgress:^(NSString *stage) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ViewController *s = ws;
+            if (s) s->_speedResultLabel.text = stage;
+        });
+    } completion:^(double downMbps, double upMbps, double latencyMs, NSString *error) {
+        dispatch_async(dispatch_get_main_queue(), ^{
+            ViewController *s = ws;
+            if (!s) return;
+            s->_speedButton.enabled = YES;
+            if (error.length) {
+                s->_speedResultLabel.textColor = [UIColor colorWithRed:0.78 green:0.22 blue:0.20 alpha:1.0];
+                s->_speedResultLabel.text = error;
+                return;
+            }
+            s->_speedResultLabel.textColor = CBNGreen();
+            s->_speedResultLabel.text = [NSString stringWithFormat:@"下载 %.1f Mbps · 上传 %.1f Mbps\n延迟 %.0f ms",
+                                         downMbps, upMbps, latencyMs];
+        });
+    }];
 }
 
 #pragma mark - 问题指南 / 日志

@@ -609,15 +609,23 @@ static BOOL SA_CopyDirTree(NSString *src, NSString *dst, NSMutableArray<NSString
     return [slot isEqualToString:@"1"] ? @"1" : @"2";
 }
 
+// 按卡槽取 CTCarrier：先精确匹配 1/2；若系统用 0/1 键，则排序后一一对应，绝不两卡取同一键值
+static CTCarrier *SA_CarrierForSlot(NSDictionary *provs, NSString *slot) {
+    if (![provs isKindOfClass:[NSDictionary class]]) return nil;
+    NSString *sl = [slot isEqualToString:@"1"] ? @"1" : @"2";
+    CTCarrier *c = provs[sl];
+    if (!c && provs.count == 2) {
+        NSArray<NSString *> *keys = [[provs allKeys] sortedArrayUsingSelector:@selector(compare:)];
+        NSInteger idx = [sl isEqualToString:@"1"] ? 0 : 1;
+        if (idx < (NSInteger)keys.count) c = provs[keys[idx]];
+    }
+    return c;
+}
+
 - (NSString *)mccmncForSlot:(NSString *)slot {
     @try {
         CTTelephonyNetworkInfo *ti = [[CTTelephonyNetworkInfo alloc] init];
-        NSDictionary *provs = ti.serviceSubscriberCellularProviders;
-        CTCarrier *c = provs[[self normalizeSlot:slot]];
-        if (!c && provs.count == 2) {
-            NSString *altKey = [[self normalizeSlot:slot] isEqualToString:@"1"] ? @"0" : @"1";
-            c = provs[altKey];
-        }
+        CTCarrier *c = SA_CarrierForSlot(ti.serviceSubscriberCellularProviders, slot);
         NSString *mcc = c.mobileCountryCode ?: @"";
         NSString *mnc = c.mobileNetworkCode ?: @"";
         if (mcc.length == 0 || mnc.length == 0) return @"";
@@ -630,7 +638,7 @@ static BOOL SA_CopyDirTree(NSString *src, NSString *dst, NSMutableArray<NSString
 - (NSString *)carrierNameForSlot:(NSString *)slot {
     @try {
         CTTelephonyNetworkInfo *ti = [[CTTelephonyNetworkInfo alloc] init];
-        CTCarrier *c = ti.serviceSubscriberCellularProviders[[self normalizeSlot:slot]];
+        CTCarrier *c = SA_CarrierForSlot(ti.serviceSubscriberCellularProviders, slot);
         return c.carrierName ?: @"";
     } @catch (__unused NSException *ex) {}
     return @"";
@@ -3110,8 +3118,80 @@ static CGFloat SA_IPCCVersionNumber(NSString *fileName) {
     return [[num substringWithRange:[m rangeAtIndex:1]] floatValue];
 }
 
+static NSArray<NSString *> *SA_IPCCMCCMNCListForType(NSString *type) {
+    if ([type isEqualToString:@"cbn"]) return @[@"46015"];
+    if ([type isEqualToString:@"cmcc"]) return @[@"46000", @"46002", @"46004", @"46007", @"46008", @"46013"];
+    if ([type isEqualToString:@"unicom"]) return @[@"46001", @"46006", @"46009", @"46010"];
+    if ([type isEqualToString:@"telecom"]) return @[@"46011", @"46003", @"46005", @"46012"];
+    return @[];
+}
+
+static NSString *SA_IPCCCarrierTypeForMCCMNC(NSString *mccmnc) {
+    if (mccmnc.length != 5) return @"";
+    for (NSString *t in @[@"cbn", @"cmcc", @"unicom", @"telecom"]) {
+        if ([SA_IPCCMCCMNCListForType(t) containsObject:mccmnc]) return t;
+    }
+    return @"";
+}
+
+static NSString *SA_IPCCCarrierTypeForName(NSString *name) {
+    if (!name.length) return @"";
+    NSString *low = name.lowercaseString;
+    if ([name containsString:@"广电"] || [low containsString:@"broadnet"]) return @"cbn";
+    if ([name containsString:@"移动"] || [low containsString:@"china mobile"] || [low containsString:@"cmcc"]) return @"cmcc";
+    if ([name containsString:@"联通"] || [low containsString:@"unicom"]) return @"unicom";
+    if ([name containsString:@"电信"] || [low containsString:@"china telecom"] || [low containsString:@"telecom"]) return @"telecom";
+    return @"";
+}
+
+// 严格按运营商类型筛选：只取该运营商 MNC 列表内的 Overlay，绝不并入识别码，避免串锁另一张卡
+static NSArray<NSDictionary *> *SA_IPCCProfilesForCarrier(NSArray<NSDictionary *> *profiles, NSString *type) {
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    NSArray<NSString *> *list = SA_IPCCMCCMNCListForType(type);
+    if (!list.count) return out;
+    for (NSDictionary *p in profiles) {
+        NSString *mm = p[@"mccmnc"] ?: @"";
+        if ([list containsObject:mm]) [out addObject:p];
+    }
+    return out;
+}
+
+// 从系统 carrier/operator plist 软链目标里提取 460xx（卡贴机 / 无 SIM 上报时最可靠的识别来源）
+static NSString *SA_IPCCLinkMCCMNCForSlot(NSString *slot) {
+    NSString *s = [slot isEqualToString:@"1"] ? @"1" : @"2";
+    NSArray<NSString *> *links = @[
+        [kPrefsLinkDir stringByAppendingPathComponent:[NSString stringWithFormat:@"com.apple.carrier_%@.plist", s]],
+        [kPrefsLinkDir stringByAppendingPathComponent:[NSString stringWithFormat:@"com.apple.operator_%@.plist", s]]
+    ];
+    for (NSString *link in links) {
+        char buf[1024];
+        ssize_t n = readlink(link.fileSystemRepresentation, buf, sizeof(buf) - 1);
+        if (n <= 0) continue;
+        buf[n] = '\0';
+        NSString *target = [NSString stringWithUTF8String:buf] ?: @"";
+        NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"(46[0-9]{3})" options:0 error:nil];
+        NSTextCheckingResult *m = [re firstMatchInString:target options:0 range:NSMakeRange(0, target.length)];
+        if (m) return [target substringWithRange:[m rangeAtIndex:1]];
+    }
+    return @"";
+}
+
+static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSString *bkRoot = [docs stringByAppendingPathComponent:@"IPCCLockBackup"];
+    NSArray<NSString *> *bkDirs = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:bkRoot error:nil] ?: @[];
+    bkDirs = [bkDirs sortedArrayUsingSelector:@selector(compare:)];
+    for (NSString *d in [bkDirs reverseObjectEnumerator]) {
+        NSString *fp = [[bkRoot stringByAppendingPathComponent:d] stringByAppendingPathComponent:fileName];
+        NSData *data = [NSData dataWithContentsOfFile:fp];
+        if (data.length) return data;
+    }
+    return nil;
+}
+
 @interface StandaloneEngine (IPCCAuto)
 - (NSArray<NSDictionary *> *)sa_scanIPCCOverlayProfiles;
+- (NSDictionary *)sa_detectSlotCarrier:(NSString *)slot;
 @end
 
 @implementation StandaloneEngine (IPCCAuto)
@@ -3165,6 +3245,7 @@ static CGFloat SA_IPCCVersionNumber(NSString *fileName) {
 }
 
 - (NSDictionary *)ipccLockStatus {
+    wq_grant(kOverlayDir);
     struct stat st;
     BOOL ok = SA_Lstat(kOverlayDir, &st);
     BOOL immutable = ok && (st.st_flags & UF_IMMUT) != 0;
@@ -3358,6 +3439,221 @@ static CGFloat SA_IPCCVersionNumber(NSString *fileName) {
     return YES;
 }
 
+// 一次性自动识别卡一/卡二（供 UI 首屏展示识别来源）
+- (NSDictionary<NSString *, NSDictionary *> *)ipccAutoDetectSlots {
+    @try { [self ensureSystemAccess]; } @catch (__unused NSException *e) {}
+    return @{ @"1": [self sa_detectSlotCarrier:@"1"], @"2": [self sa_detectSlotCarrier:@"2"] };
+}
+
+// 按卡槽 + 指定运营商读取：卡上识别到的运营商/识别码 + 填入运营商归属的 Overlay 配置与锁定状态
+- (NSDictionary *)ipccSlotStatusForSlot:(NSString *)slot carrierType:(NSString *)carrierType {
+    @try { [self ensureSystemAccess]; } @catch (__unused NSException *e) {}
+    NSDictionary *detect = [self sa_detectSlotCarrier:slot];
+    NSString *sl = detect[@"slot"];
+    NSString *type = carrierType.length ? carrierType : (detect[@"carrierType"] ?: @"");
+    NSString *title = type.length ? [self carrierTitleForType:type] : (detect[@"carrierTitle"] ?: @"未识别");
+    NSString *simMccmnc = detect[@"simMccmnc"] ?: @"";
+    NSString *linkMccmnc = detect[@"linkMccmnc"] ?: @"";
+    NSArray<NSDictionary *> *all = [self sa_scanIPCCOverlayProfiles] ?: @[];
+    NSArray<NSDictionary *> *profiles = SA_IPCCProfilesForCarrier(all, type);
+    NSInteger written = 0, matched = 0;
+    for (NSDictionary *p in profiles) {
+        if ([p[@"written"] boolValue]) written++;
+        if ([p[@"matched"] boolValue]) matched++;
+    }
+    wq_grant(kOverlayDir);
+    struct stat st;
+    BOOL ok = SA_Lstat(kOverlayDir, &st);
+    BOOL immutable = ok && (st.st_flags & UF_IMMUT) != 0;
+    BOOL locked = immutable || ((st.st_mode & 0777) == 0555);
+    return @{
+        @"slot": sl,
+        @"carrierType": type,
+        @"carrierTitle": title,
+        @"carrierName": detect[@"carrierName"] ?: @"",
+        @"simMccmnc": simMccmnc,
+        @"linkMccmnc": linkMccmnc,
+        @"detectSource": carrierType.length ? @"已填到本卡" : (detect[@"detectSource"] ?: @"未识别"),
+        @"forcedType": carrierType.length ? carrierType : @"",
+        @"profiles": profiles,
+        @"writtenCount": @(written),
+        @"matchedCount": @(matched),
+        @"overlayLocked": @(locked),
+        @"totalProfiles": @(all.count)
+    };
+}
+
+- (NSDictionary *)ipccSlotStatusForSlot:(NSString *)slot {
+    return [self ipccSlotStatusForSlot:slot carrierType:nil];
+}
+
+// 仅锁定指定卡槽：先解锁目录 → 只写该卡填入运营商对应的 Overlay → 再锁定目录
+- (BOOL)lockIPCCForSlot:(NSString *)slot carrierType:(NSString *)carrierType error:(NSError **)error {
+    NSString *sl = [self normalizeSlot:slot];
+    [self log:@"══ 开始锁定卡 %@ 的 IPCC ══", sl];
+    if (![self ensureSystemAccess]) {
+        NSString *msg = @"hotd0g 授权失败：请确认已用本人 Apple ID 重签安装，并重启手机后重试";
+        [self log:@"  ✗ %@", msg];
+        if (error) *error = SA_IPCCErr(msg);
+        return NO;
+    }
+    NSDictionary *detect = [self sa_detectSlotCarrier:sl];
+    NSString *simMccmnc = detect[@"simMccmnc"] ?: @"";
+    NSString *linkMccmnc = detect[@"linkMccmnc"] ?: @"";
+    NSString *type = carrierType.length ? carrierType : (detect[@"carrierType"] ?: @"");
+    if (!type.length) {
+        NSString *msg = [NSString stringWithFormat:@"卡 %@ 未自动识别到运营商（SIM 识别码：%@，系统软链：%@），请先在本页卡 %@ 卡片上点「指定运营商」填入中国移动/联通/电信/广电后再锁定",
+                         sl, simMccmnc.length ? simMccmnc : @"空", linkMccmnc.length ? linkMccmnc : @"空", sl];
+        [self log:@"  ✗ %@", msg];
+        if (error) *error = SA_IPCCErr(msg);
+        return NO;
+    }
+    NSString *title = [self carrierTitleForType:type];
+    NSString *posixErr = nil;
+    SA_PrepareDirWritable(kOverlayDir, nil, &posixErr);
+    NSArray<NSDictionary *> *all = [self sa_scanIPCCOverlayProfiles];
+    NSArray<NSDictionary *> *profiles = SA_IPCCProfilesForCarrier(all, type);
+    if (!profiles.count) {
+        NSString *msg = [NSString stringWithFormat:@"未扫描到卡 %@（%@）对应的 Overlay 配置：请先在卡贴程序里为该卡加载 IPCC，重启并显示英文运营商后再试", sl, title];
+        [self log:@"  ✗ %@", msg];
+        if (error) *error = SA_IPCCErr(msg);
+        return NO;
+    }
+    [self log:@"  卡 %@（%@）匹配到 %lu 份 Overlay 配置，正在写入 IMS 注册代码", sl, title, (unsigned long)profiles.count];
+
+    NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES).firstObject;
+    NSDateFormatter *df = [[NSDateFormatter alloc] init];
+    df.dateFormat = @"yyyyMMdd-HHmmss";
+    NSString *bkDir = [[docs stringByAppendingPathComponent:@"IPCCLockBackup"]
+                       stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-卡%@", [df stringFromDate:[NSDate date]], sl]];
+    [[NSFileManager defaultManager] createDirectoryAtPath:bkDir withIntermediateDirectories:YES attributes:nil error:nil];
+
+    NSMutableArray<NSDictionary *> *done = [NSMutableArray array];
+    BOOL ok = YES;
+    NSString *failMsg = nil;
+    for (NSDictionary *p in profiles) {
+        NSString *path = p[@"path"];
+        NSString *fname = p[@"fileName"];
+        NSString *domain = p[@"domain"];
+        NSData *origData = [NSData dataWithContentsOfFile:path];
+        if (!origData) { ok = NO; failMsg = [NSString stringWithFormat:@"读取 %@ 失败", fname]; break; }
+        [origData writeToFile:[bkDir stringByAppendingPathComponent:fname] atomically:YES];
+        NSMutableDictionary *dict = [NSPropertyListSerialization propertyListWithData:origData options:NSPropertyListMutableContainersAndLeaves format:NULL error:nil];
+        if (![dict isKindOfClass:[NSMutableDictionary class]]) { ok = NO; failMsg = [NSString stringWithFormat:@"%@ 不是合法 plist", fname]; break; }
+        NSMutableDictionary *ims = [dict[@"IMSConfig"] isKindOfClass:[NSDictionary class]] ? [dict[@"IMSConfig"] mutableCopy] : [NSMutableDictionary dictionary];
+        NSMutableDictionary *sim = [ims[@"SIM"] isKindOfClass:[NSDictionary class]] ? [ims[@"SIM"] mutableCopy] : [NSMutableDictionary dictionary];
+        sim[@"CarrierDomain"] = domain;
+        sim[@"impiFormat"] = @"imsi@carrierDomain";
+        sim[@"impuFormat"] = @[@"imsi@carrierDomain"];
+        ims[@"SIM"] = sim;
+        dict[@"IMSConfig"] = ims;
+        NSData *xml = [NSPropertyListSerialization dataWithPropertyList:dict format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+        NSString *wErr = nil;
+        if (!xml.length || !SA_WriteInPlace(path, xml, &wErr)) {
+            ok = NO;
+            failMsg = [NSString stringWithFormat:@"写入 %@ 失败：%@", fname, wErr ?: @"序列化失败"];
+            break;
+        }
+        [done addObject:@{@"path": path, @"data": origData}];
+        [self log:@"  ✓ %@ → IMS 归属域 %@（MNC %@）", fname, domain, p[@"mnc"]];
+    }
+    if (!ok) {
+        for (NSDictionary *d in done) SA_WriteInPlace(d[@"path"], d[@"data"], nil);
+        [self log:@"  ✗ 卡 %@ 写入失败，已回滚：%@", sl, failMsg];
+        if (error) *error = SA_IPCCErr(failMsg);
+        return NO;
+    }
+    NSString *lockErr = nil;
+    if (!SA_ApplyDirMode(kOverlayDir, 0555, YES, &lockErr)) {
+        NSString *msg = [NSString stringWithFormat:@"卡 %@ 的 IMS 已写入，但锁定目录失败：%@。请点「解锁目录」后重试", sl, lockErr ?: @"未知错误"];
+        [self log:@"  ✗ %@", msg];
+        if (error) *error = SA_IPCCErr(msg);
+        return NO;
+    }
+    [self log:@"  ✓ 卡 %@（%@）锁定完成：共处理 %lu 份配置，备份于 %@", sl, title, (unsigned long)done.count, bkDir.lastPathComponent];
+    return YES;
+}
+
+- (BOOL)lockIPCCForSlot:(NSString *)slot error:(NSError **)error {
+    return [self lockIPCCForSlot:slot carrierType:nil error:error];
+}
+
+// 仅恢复指定卡槽：按最近备份原样还原，无备份则仅清除自动写入的 IMS 三项
+- (BOOL)restoreDefaultIPCCForSlot:(NSString *)slot carrierType:(NSString *)carrierType error:(NSError **)error {
+    NSString *sl = [self normalizeSlot:slot];
+    [self log:@"══ 恢复卡 %@ 默认 IPCC ══", sl];
+    if (![self ensureSystemAccess]) {
+        NSString *msg = @"hotd0g 授权失败，无法恢复默认";
+        [self log:@"  ✗ %@", msg];
+        if (error) *error = SA_IPCCErr(msg);
+        return NO;
+    }
+    NSString *posixErr = nil;
+    SA_PrepareDirWritable(kOverlayDir, nil, &posixErr);
+    NSDictionary *detect = [self sa_detectSlotCarrier:sl];
+    NSString *simMccmnc = detect[@"simMccmnc"] ?: @"";
+    NSString *linkMccmnc = detect[@"linkMccmnc"] ?: @"";
+    NSString *type = carrierType.length ? carrierType : (detect[@"carrierType"] ?: @"");
+    NSArray<NSDictionary *> *all = [self sa_scanIPCCOverlayProfiles];
+    NSArray<NSDictionary *> *profiles = SA_IPCCProfilesForCarrier(all, type);
+    if (!profiles.count) {
+        NSString *msg = [NSString stringWithFormat:@"未扫描到卡 %@ 对应的 Overlay 配置，无需恢复", sl];
+        [self log:@"  · %@", msg];
+        if (error) *error = SA_IPCCErr(msg);
+        return NO;
+    }
+    NSMutableArray<NSDictionary *> *done = [NSMutableArray array];
+    BOOL ok = YES;
+    NSString *failMsg = nil;
+    NSInteger restoredFromBackup = 0, cleanedByKey = 0;
+    for (NSDictionary *p in profiles) {
+        NSString *path = p[@"path"];
+        NSString *fname = p[@"fileName"];
+        NSData *origData = [NSData dataWithContentsOfFile:path];
+        if (!origData) { ok = NO; failMsg = [NSString stringWithFormat:@"读取 %@ 失败", fname]; break; }
+        [done addObject:@{@"path": path, @"data": origData}];
+        NSData *bkData = SA_IPCCLatestBackupForFile(fname);
+        NSData *targetData = nil;
+        if (bkData.length) {
+            targetData = bkData;
+            restoredFromBackup++;
+        } else {
+            NSMutableDictionary *dict = [NSPropertyListSerialization propertyListWithData:origData options:NSPropertyListMutableContainersAndLeaves format:NULL error:nil];
+            if (![dict isKindOfClass:[NSMutableDictionary class]]) { ok = NO; failMsg = [NSString stringWithFormat:@"%@ 不是合法 plist", fname]; break; }
+            NSMutableDictionary *ims = [dict[@"IMSConfig"] isKindOfClass:[NSDictionary class]] ? [dict[@"IMSConfig"] mutableCopy] : nil;
+            NSMutableDictionary *sim = [ims[@"SIM"] isKindOfClass:[NSDictionary class]] ? [ims[@"SIM"] mutableCopy] : nil;
+            if (sim) {
+                [sim removeObjectsForKeys:@[@"CarrierDomain", @"impiFormat", @"impuFormat"]];
+                if (sim.count) ims[@"SIM"] = sim; else [ims removeObjectForKey:@"SIM"];
+            }
+            if (ims) {
+                if (ims.count) dict[@"IMSConfig"] = ims; else [dict removeObjectForKey:@"IMSConfig"];
+            }
+            targetData = [NSPropertyListSerialization dataWithPropertyList:dict format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+            cleanedByKey++;
+        }
+        NSString *wErr = nil;
+        if (!targetData.length || !SA_WriteInPlace(path, targetData, &wErr)) {
+            ok = NO;
+            failMsg = [NSString stringWithFormat:@"恢复 %@ 失败：%@", fname, wErr ?: @"序列化失败"];
+            break;
+        }
+        [self log:@"  ✓ %@ → %@", fname, bkData.length ? @"按最近备份还原" : @"已清除自动写入的 IMS 三项"];
+    }
+    if (!ok) {
+        for (NSDictionary *d in done) SA_WriteInPlace(d[@"path"], d[@"data"], nil);
+        [self log:@"  ✗ 卡 %@ 恢复失败，已回滚：%@", sl, failMsg];
+        if (error) *error = SA_IPCCErr(failMsg);
+        return NO;
+    }
+    [self log:@"  ✓ 卡 %@ 恢复默认完成：按备份还原 %ld 份，按键清除 %ld 份；Overlay 目录保持可写", sl, (long)restoredFromBackup, (long)cleanedByKey];
+    return YES;
+}
+
+- (BOOL)restoreDefaultIPCCForSlot:(NSString *)slot error:(NSError **)error {
+    return [self restoreDefaultIPCCForSlot:slot carrierType:nil error:error];
+}
+
 static BOOL SA_IPCCPathAllowed(NSString *path) {
     NSString *std = [path stringByStandardizingPath];
     NSString *root = @"/private/var/mobile/Library/Carrier Bundles";
@@ -3365,16 +3661,37 @@ static BOOL SA_IPCCPathAllowed(NSString *path) {
 }
 
 // 只读列出 Carrier Bundles 目录树中的条目（含权限、uchg 标记、大小）
+// 目录被 0555 + uchg 锁定后，普通 contentsOfDirectoryAtPath 可能拿不到授权，
+// 因此增加 wq_list / hotd0g 直接列举的多级兜底，并把失败原因写进日志。
 - (NSArray<NSDictionary *> *)ipccDirectoryEntriesAtPath:(NSString *)path {
     if (!path.length || !SA_IPCCPathAllowed(path)) return @[];
-    wq_grant(path);
-    NSArray<NSString *> *names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:path error:nil] ?: @[];
-    NSMutableArray<NSDictionary *> *out = [NSMutableArray array];
+    NSString *std = [path stringByStandardizingPath];
+    SA_GrantUpTree(std);
+    wq_grant(std);
+    NSString *errText = nil;
+    NSArray<NSString *> *names = wq_list(std, &errText);
+    if (!names.count) {
+        NSArray<NSString *> *direct = wq_hotdog_list_dir(std);
+        if (direct.count) {
+            NSMutableArray *bnames = [NSMutableArray arrayWithCapacity:direct.count];
+            for (NSString *full in direct) [bnames addObject:full.lastPathComponent];
+            names = bnames;
+        }
+    }
+    if (!names.count) {
+        [self log:@"  ✗ 目录读取为空：%@（%@）", std, errText.length ? errText : @"无授权或目录为空"];
+        return @[];
+    }
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray arrayWithCapacity:names.count];
     for (NSString *n in names) {
-        NSString *full = [path stringByAppendingPathComponent:n];
+        NSString *full = [std stringByAppendingPathComponent:n];
         wq_grant(full);
         struct stat st;
         BOOL ok = SA_Lstat(full, &st);
+        if (!ok) {
+            wq_grant(std);
+            ok = SA_Lstat(full, &st);
+        }
         BOOL isDir = ok ? S_ISDIR(st.st_mode) : NO;
         BOOL isLink = ok ? S_ISLNK(st.st_mode) : NO;
         BOOL imm = ok && (st.st_flags & UF_IMMUT) != 0;
@@ -3388,6 +3705,7 @@ static BOOL SA_IPCCPathAllowed(NSString *path) {
             @"immutable": @(imm)
         }];
     }
+    wq_grant(std);
     [out sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) {
         BOOL da = [a[@"isDir"] boolValue], db = [b[@"isDir"] boolValue];
         if (da != db) return da ? NSOrderedAscending : NSOrderedDescending;
@@ -3397,11 +3715,29 @@ static BOOL SA_IPCCPathAllowed(NSString *path) {
 }
 
 // 只读读取文件内容：plist 以 XML 文本返回，其余尝试 UTF-8 文本
+// 先以 open() + 沙盒授权读取，避免 locked 目录下 dataWithContentsOfFile 返回空。
 - (NSString *)ipccFileContentAtPath:(NSString *)path {
     if (!path.length || !SA_IPCCPathAllowed(path)) return @"路径不在允许查看的 Carrier Bundles 目录内";
-    wq_grant(path);
-    NSData *data = [NSData dataWithContentsOfFile:path];
-    if (!data) return @"无法读取该文件（可能无权限、为断链或文件已不存在）";
+    NSString *std = [path stringByStandardizingPath];
+    SA_GrantUpTree(std);
+    wq_grant([std stringByDeletingLastPathComponent]);
+    wq_grant(std);
+    int fd = open(std.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    if (fd < 0) {
+        wq_grant(std);
+        fd = open(std.fileSystemRepresentation, O_RDONLY | O_NOFOLLOW | O_CLOEXEC);
+    }
+    NSMutableData *data = [NSMutableData data];
+    if (fd >= 0) {
+        char buf[65536];
+        ssize_t n = 0;
+        while ((n = read(fd, buf, sizeof(buf))) > 0) [data appendBytes:buf length:(NSUInteger)n];
+        close(fd);
+    } else {
+        NSData *fallback = [NSData dataWithContentsOfFile:std];
+        if (fallback) [data appendData:fallback];
+    }
+    if (!data.length) return [NSString stringWithFormat:@"无法读取该文件（open errno=%d，可能无权限、为断链或文件为空）", errno];
     NSPropertyListFormat fmt = 0;
     id pl = [NSPropertyListSerialization propertyListWithData:data options:0 format:&fmt error:nil];
     if (pl) {
@@ -3410,6 +3746,49 @@ static BOOL SA_IPCCPathAllowed(NSString *path) {
     }
     NSString *txt = [[NSString alloc] initWithData:data encoding:NSUTF8StringEncoding];
     return txt.length ? txt : [NSString stringWithFormat:@"二进制文件（%lu 字节）", (unsigned long)data.length];
+}
+
+// 多途径自动识别指定卡槽的运营商：手动指定 > SIM 识别码 > 系统配置软链 > 系统运营商名 > 5GA PLMN 设置
+- (NSDictionary *)sa_detectSlotCarrier:(NSString *)slot {
+    NSString *sl = [self normalizeSlot:slot];
+    NSString *simMccmnc = @"";
+    NSString *carrierName = @"";
+    @try {
+        simMccmnc = [self mccmncForSlot:sl] ?: @"";
+        carrierName = [self carrierNameForSlot:sl] ?: @"";
+    } @catch (__unused NSException *e) {}
+    NSString *linkMccmnc = @"";
+    @try { linkMccmnc = SA_IPCCLinkMCCMNCForSlot(sl) ?: @""; } @catch (__unused NSException *e) {}
+
+    NSArray<NSString *> *valid = @[@"cbn", @"cmcc", @"unicom", @"telecom"];
+    NSString *manualPref = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"ipcc_slot_carrier_%@", sl]] ?: @"";
+    NSString *type = @"";
+    NSString *source = @"";
+    if ([valid containsObject:manualPref]) {
+        type = manualPref;
+        source = @"手动指定";
+    } else if ((type = SA_IPCCCarrierTypeForMCCMNC(simMccmnc)).length) {
+        source = @"SIM 识别码";
+    } else if ((type = SA_IPCCCarrierTypeForMCCMNC(linkMccmnc)).length) {
+        source = @"系统配置软链";
+    } else if ((type = SA_IPCCCarrierTypeForName(carrierName)).length) {
+        source = @"系统运营商名";
+    } else {
+        NSString *plmnPref = [[NSUserDefaults standardUserDefaults] stringForKey:[NSString stringWithFormat:@"plmn_pref_%@", sl]] ?: @"";
+        if ((type = SA_IPCCCarrierTypeForMCCMNC(plmnPref)).length) source = @"5GA PLMN 设置";
+    }
+    NSString *title = type.length ? [self carrierTitleForType:type] : (carrierName.length ? carrierName : @"未识别");
+    return @{
+        @"slot": sl,
+        @"carrierType": type,
+        @"carrierTitle": title,
+        @"carrierName": carrierName,
+        @"simMccmnc": simMccmnc,
+        @"linkMccmnc": linkMccmnc,
+        @"detectSource": source.length ? source : @"未识别",
+        @"manualPref": manualPref,
+        @"detected": @(type.length > 0)
+    };
 }
 
 @end
