@@ -73,7 +73,7 @@ if [ -n "$BUILTIN_INC" ] && [ -d "$BUILTIN_INC" ]; then
 fi
 
 echo "=== Compiling App sources (ARC) ==="
-for name in main CBNTrace CBNLicense AppDelegate ViewController StandaloneEngine; do
+for name in main CBNTrace CBNLicense AppDelegate SceneDelegate ViewController StandaloneEngine; do
   echo "-> $name.m"
   "$LLVM" "${COMMON_FLAGS[@]}" -Werror=unused-property-ivar -fobjc-arc -c "$SRC/CBN5GTool/$name.m" -o "$OBJ/$name.o"
 done
@@ -97,7 +97,7 @@ fi
   "${LINK_FLAGS[@]}" \
   -Wl,-platform_version,ios,15.0,"$SDK_VERSION" \
   -Wl,-dead_strip \
-  "$OBJ/main.o" "$OBJ/CBNTrace.o" "$OBJ/CBNLicense.o" "$OBJ/AppDelegate.o" "$OBJ/ViewController.o" "$OBJ/StandaloneEngine.o" \
+  "$OBJ/main.o" "$OBJ/CBNTrace.o" "$OBJ/CBNLicense.o" "$OBJ/AppDelegate.o" "$OBJ/SceneDelegate.o" "$OBJ/ViewController.o" "$OBJ/StandaloneEngine.o" \
   "$OBJ/WQCore.o" "$OBJ/WQAccess.o" "$OBJ/WQHotdog.o" "$OBJ/WQLaunchServices.o" "$OBJ/WQLocalization.o" \
   -framework UIKit -framework Foundation -framework CoreTelephony -framework Security -framework QuartzCore -framework CoreGraphics \
   -lsqlite3 -lobjc -lSystem \
