@@ -579,6 +579,424 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
 }
 @end
 
+#pragma mark - 安全备份管理页
+
+@interface BackupManagerViewController : UITableViewController <UIDocumentPickerDelegate>
+@property (nonatomic, copy, nullable) void (^onBackupsChanged)(void);
+@end
+
+@implementation BackupManagerViewController {
+    StandaloneEngine *_eng;
+    NSArray<NSDictionary *> *_manualBackups;
+    NSArray<NSDictionary *> *_autoBackups;
+    BOOL _busy;
+    UIActivityIndicatorView *_spinner;
+}
+
+- (instancetype)init {
+    self = [super initWithStyle:UITableViewStyleInsetGrouped];
+    if (self) {
+        self.title = @"安全备份与恢复";
+    }
+    return self;
+}
+
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = CBNBg();
+    self.view.overrideUserInterfaceStyle = UIUserInterfaceStyleLight;
+    _eng = [StandaloneEngine sharedEngine];
+    _manualBackups = @[];
+    _autoBackups = @[];
+    self.tableView.rowHeight = UITableViewAutomaticDimension;
+    self.tableView.estimatedRowHeight = 68;
+
+    UIBarButtonItem *addBtn = [[UIBarButtonItem alloc] initWithTitle:@"新建" style:UIBarButtonItemStyleDone target:self action:@selector(onCreateBackupTapped)];
+    self.navigationItem.rightBarButtonItem = addBtn;
+
+    _spinner = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
+    _spinner.hidesWhenStopped = YES;
+    [self reloadBackups];
+}
+
+- (void)viewWillAppear:(BOOL)animated {
+    [super viewWillAppear:animated];
+    [self reloadBackups];
+}
+
+- (void)reloadBackups {
+    NSArray<NSDictionary *> *all = [_eng listAllBackups] ?: @[];
+    NSMutableArray *manual = [NSMutableArray array];
+    NSMutableArray *autos = [NSMutableArray array];
+    for (NSDictionary *bk in all) {
+        if ([bk[@"kind"] isEqualToString:@"manual"]) [manual addObject:bk];
+        else [autos addObject:bk];
+    }
+    _manualBackups = manual;
+    _autoBackups = autos;
+    [self.tableView reloadData];
+    if (self.onBackupsChanged) self.onBackupsChanged();
+}
+
+- (void)setBusyState:(BOOL)busy title:(NSString *)title {
+    _busy = busy;
+    self.navigationItem.rightBarButtonItem.enabled = !busy;
+    self.navigationItem.hidesBackButton = busy;
+    self.navigationController.interactivePopGestureRecognizer.enabled = !busy;
+    self.tableView.userInteractionEnabled = !busy;
+    if (busy) {
+        self.title = title ?: @"处理中…";
+        [_spinner startAnimating];
+        self.navigationItem.leftBarButtonItem = [[UIBarButtonItem alloc] initWithCustomView:_spinner];
+    } else {
+        self.title = @"安全备份与恢复";
+        [_spinner stopAnimating];
+        self.navigationItem.leftBarButtonItem = nil;
+    }
+}
+
+- (void)showSimpleAlert:(NSString *)title msg:(NSString *)msg {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleAlert];
+    [a addAction:[UIAlertAction actionWithTitle:@"好" style:UIAlertActionStyleDefault handler:nil]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (BOOL)ensureAccessForBackupOp {
+    @try {
+        if ([_eng ensureSystemAccess]) return YES;
+        [_eng warmHotdogServices];
+    } @catch (__unused NSException *ex) {}
+    for (int i = 0; i < 6; i++) {
+        usleep(1500000);
+        @try {
+            if ([_eng ensureSystemAccess]) return YES;
+        } @catch (__unused NSException *ex) {}
+    }
+    return NO;
+}
+
+- (NSString *)formatBytes:(unsigned long long)bytes {
+    if (bytes < 1024) return [NSString stringWithFormat:@"%llu B", bytes];
+    if (bytes < 1024 * 1024) return [NSString stringWithFormat:@"%.1f KB", (double)bytes / 1024.0];
+    return [NSString stringWithFormat:@"%.2f MB", (double)bytes / (1024.0 * 1024.0)];
+}
+
+- (void)onCreateBackupTapped {
+    if (_busy) return;
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"创建安全备份"
+                                                              message:@"将完整保存双卡全部软链、Overlay 所有配置及四家 PRI/签名素材，并自动做 SHA-256 校验。"
+                                                       preferredStyle:UIAlertControllerStyleAlert];
+    [a addTextFieldWithConfigurationHandler:^(UITextField *tf) {
+        tf.placeholder = @"备份备注（例如：重刷前正常5GA状态）";
+        tf.clearButtonMode = UITextFieldViewModeWhileEditing;
+    }];
+    __weak typeof(self) ws = self;
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"立即备份" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _) {
+        NSString *note = a.textFields.firstObject.text ?: @"";
+        [ws runCreateBackupWithNote:note];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)runCreateBackupWithNote:(NSString *)note {
+    [self setBusyState:YES title:@"正在备份…"];
+    __weak typeof(self) ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BackupManagerViewController *sBg = ws;
+        if (!sBg) return;
+        StandaloneEngine *engRef = sBg->_eng;
+        BOOL okA = [sBg ensureAccessForBackupOp];
+        NSDictionary *created = nil;
+        NSError *err = nil;
+        if (!okA) {
+            err = [NSError errorWithDomain:@"SAGA" code:1001 userInfo:@{NSLocalizedDescriptionKey: @"暂时未获取系统目录读取权限，请保持屏幕常亮后重试。"}];
+        } else {
+            @try { created = [engRef createManualBackupWithNote:note error:&err]; }
+            @catch (NSException *ex) { err = [NSError errorWithDomain:@"SAGA" code:1099 userInfo:@{NSLocalizedDescriptionKey: ex.reason ?: @"备份异常"}]; }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BackupManagerViewController *s = ws;
+            if (!s) return;
+            [s setBusyState:NO title:nil];
+            [s reloadBackups];
+            if (created) {
+                [s showSimpleAlert:@"安全备份成功 ✅"
+                               msg:[NSString stringWithFormat:@"备注：%@\n软链：%@ 条 · Overlay：%@ 个 · 素材：%@ 个\n已通过 SHA-256 完整性校验，保存在 Documents/SafeBackups。",
+                                    created[@"title"] ?: @"手动备份", created[@"linkCount"] ?: @0, created[@"overlayCount"] ?: @0, created[@"extraFileCount"] ?: @0]];
+            } else {
+                [s showSimpleAlert:@"备份未完成" msg:(err.localizedDescription ?: @"未知错误")];
+            }
+        });
+    });
+}
+
+- (void)onImportBackupTapped {
+    if (_busy) return;
+    @try {
+        UIDocumentPickerViewController *picker = [[UIDocumentPickerViewController alloc] initWithDocumentTypes:@[@"public.json", @"public.data"] inMode:UIDocumentPickerModeImport];
+        picker.delegate = self;
+        picker.allowsMultipleSelection = NO;
+        [self presentViewController:picker animated:YES completion:nil];
+    } @catch (NSException *ex) {
+        [self showSimpleAlert:@"无法打开文件选择器" msg:(ex.reason ?: @"请在「文件」App 或爱思/数据线中管理 .cbnbackup.json。")];
+    }
+}
+
+- (void)documentPicker:(UIDocumentPickerViewController *)controller didPickDocumentsAtURLs:(NSArray<NSURL *> *)urls {
+    NSURL *url = urls.firstObject;
+    if (!url) return;
+    [self setBusyState:YES title:@"正在导入…"];
+    __weak typeof(self) ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BackupManagerViewController *sBg = ws;
+        if (!sBg) return;
+        StandaloneEngine *engRef = sBg->_eng;
+        NSError *err = nil;
+        NSDictionary *imp = nil;
+        @try { imp = [engRef importBackupFromURL:url error:&err]; }
+        @catch (NSException *ex) { err = [NSError errorWithDomain:@"SAGA" code:1099 userInfo:@{NSLocalizedDescriptionKey: ex.reason ?: @"导入异常"}]; }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BackupManagerViewController *s = ws;
+            if (!s) return;
+            [s setBusyState:NO title:nil];
+            [s reloadBackups];
+            if (imp) {
+                [s showSimpleAlert:@"导入成功 ✅"
+                               msg:[NSString stringWithFormat:@"已校验并导入：%@\n软链：%@ 条 · Overlay：%@ 个 · 素材：%@ 个",
+                                    imp[@"title"] ?: @"", imp[@"linkCount"] ?: @0, imp[@"overlayCount"] ?: @0, imp[@"extraFileCount"] ?: @0]];
+            } else {
+                [s showSimpleAlert:@"导入未完成" msg:(err.localizedDescription ?: @"文件格式或校验未通过。")];
+            }
+        });
+    });
+}
+
+- (NSInteger)numberOfSectionsInTableView:(UITableView *)tableView { return 3; }
+
+- (NSString *)tableView:(UITableView *)tableView titleForHeaderInSection:(NSInteger)section {
+    if (section == 0) return @"快捷操作";
+    if (section == 1) return [NSString stringWithFormat:@"手动安全备份（%lu）", (unsigned long)_manualBackups.count];
+    return [NSString stringWithFormat:@"自动快照与原始基线（%lu）", (unsigned long)_autoBackups.count];
+}
+
+- (NSString *)tableView:(UITableView *)tableView titleForFooterInSection:(NSInteger)section {
+    if (section == 2) return @"每次恢复前自动保存 pre_restore_* 安全点；original_baseline 受保护不可删除，兼容旧版手动备份。";
+    return nil;
+}
+
+- (NSInteger)tableView:(UITableView *)tableView numberOfRowsInSection:(NSInteger)section {
+    if (section == 0) return 2;
+    if (section == 1) return MAX((NSInteger)1, (NSInteger)_manualBackups.count);
+    return MAX((NSInteger)1, (NSInteger)_autoBackups.count);
+}
+
+- (NSDictionary *)backupForIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 1 && _manualBackups.count > 0) return _manualBackups[indexPath.row];
+    if (indexPath.section == 2 && _autoBackups.count > 0) return _autoBackups[indexPath.row];
+    return nil;
+}
+
+- (UITableViewCell *)tableView:(UITableView *)tableView cellForRowAtIndexPath:(NSIndexPath *)indexPath {
+    if (indexPath.section == 0) {
+        UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"ActionCell"];
+        if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"ActionCell"];
+        cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+        cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+        cell.textLabel.textColor = CBNBlue();
+        cell.textLabel.font = [UIFont systemFontOfSize:16 weight:UIFontWeightSemibold];
+        cell.detailTextLabel.textColor = CBNSub();
+        cell.detailTextLabel.numberOfLines = 0;
+        if (indexPath.row == 0) {
+            cell.textLabel.text = @"立即创建安全备份";
+            cell.detailTextLabel.text = @"保存双卡软链、全部 Overlay 与四家 PRI（SHA-256 校验）";
+        } else {
+            cell.textLabel.text = @"导入外部备份";
+            cell.detailTextLabel.text = @"导入 .cbnbackup.json 备份包";
+        }
+        return cell;
+    }
+
+    NSDictionary *bk = [self backupForIndexPath:indexPath];
+    UITableViewCell *cell = [tableView dequeueReusableCellWithIdentifier:@"BackupCell"];
+    if (!cell) cell = [[UITableViewCell alloc] initWithStyle:UITableViewCellStyleSubtitle reuseIdentifier:@"BackupCell"];
+    if (!bk) {
+        cell.textLabel.text = (indexPath.section == 1) ? @"暂无手动安全备份" : @"暂无自动快照或原始基线";
+        cell.textLabel.textColor = CBNSub();
+        cell.textLabel.font = [UIFont systemFontOfSize:14 weight:UIFontWeightRegular];
+        cell.detailTextLabel.text = @"";
+        cell.accessoryType = UITableViewCellAccessoryNone;
+        cell.selectionStyle = UITableViewCellSelectionStyleNone;
+        return cell;
+    }
+
+    NSString *kind = bk[@"kind"] ?: @"auto";
+    NSString *badge = @"";
+    if ([kind isEqualToString:@"baseline"]) badge = @"[基线] ";
+    else if ([kind isEqualToString:@"pre_restore"]) badge = @"[恢复前] ";
+    else if ([kind isEqualToString:@"auto"]) badge = @"[自动] ";
+    cell.textLabel.text = [badge stringByAppendingString:(bk[@"title"] ?: bk[@"id"] ?: @"备份")];
+    cell.textLabel.textColor = CBNInk();
+    cell.textLabel.font = [UIFont systemFontOfSize:15 weight:UIFontWeightSemibold];
+
+    NSString *szStr = [self formatBytes:[bk[@"totalBytes"] unsignedLongLongValue]];
+    NSMutableString *detail = [NSMutableString stringWithFormat:@"%@ · %@\n软链 %@ · Overlay %@ · 素材 %@",
+        bk[@"createdAt"] ?: @"", szStr, bk[@"linkCount"] ?: @0, bk[@"overlayCount"] ?: @0, bk[@"extraFileCount"] ?: @0];
+    if (![bk[@"hasDirMeta"] boolValue]) [detail appendString:@" · 旧版兼容"];
+    if (![bk[@"canDelete"] boolValue]) [detail appendString:@" · 受保护"];
+    cell.detailTextLabel.text = detail;
+    cell.detailTextLabel.textColor = CBNSub();
+    cell.detailTextLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightRegular];
+    cell.detailTextLabel.numberOfLines = 0;
+    cell.accessoryType = UITableViewCellAccessoryDisclosureIndicator;
+    cell.selectionStyle = UITableViewCellSelectionStyleDefault;
+    return cell;
+}
+
+- (void)tableView:(UITableView *)tableView didSelectRowAtIndexPath:(NSIndexPath *)indexPath {
+    [tableView deselectRowAtIndexPath:indexPath animated:YES];
+    if (_busy) return;
+    if (indexPath.section == 0) {
+        if (indexPath.row == 0) [self onCreateBackupTapped];
+        else [self onImportBackupTapped];
+        return;
+    }
+    NSDictionary *bk = [self backupForIndexPath:indexPath];
+    if (!bk) return;
+    NSString *path = bk[@"path"];
+    NSString *title = bk[@"title"] ?: bk[@"id"] ?: @"备份";
+    UITableViewCell *cell = [tableView cellForRowAtIndexPath:indexPath];
+
+    NSString *msg = [NSString stringWithFormat:@"目录：%@\n时间：%@\n大小：%@\n软链 %@ · Overlay %@ · 素材 %@",
+        bk[@"id"] ?: @"", bk[@"createdAt"] ?: @"", [self formatBytes:[bk[@"totalBytes"] unsignedLongLongValue]],
+        bk[@"linkCount"] ?: @0, bk[@"overlayCount"] ?: @0, bk[@"extraFileCount"] ?: @0];
+    UIAlertController *sheet = [UIAlertController alertControllerWithTitle:title message:msg preferredStyle:UIAlertControllerStyleActionSheet];
+    __weak typeof(self) ws = self;
+
+    [sheet addAction:[UIAlertAction actionWithTitle:@"完整性校验" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _) {
+        [ws runVerifyBackupAtPath:path title:title];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"从该备份恢复" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _) {
+        [ws confirmRestoreBackupAtPath:path title:title];
+    }]];
+    [sheet addAction:[UIAlertAction actionWithTitle:@"导出备份文件" style:UIAlertActionStyleDefault handler:^(UIAlertAction * _) {
+        [ws runExportBackupAtPath:path anchorView:cell];
+    }]];
+    if ([bk[@"canDelete"] boolValue]) {
+        [sheet addAction:[UIAlertAction actionWithTitle:@"删除此备份" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _) {
+            [ws confirmDeleteBackupAtPath:path title:title];
+        }]];
+    }
+    [sheet addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    sheet.popoverPresentationController.sourceView = cell ?: self.view;
+    sheet.popoverPresentationController.sourceRect = cell ? cell.bounds : self.view.bounds;
+    [self presentViewController:sheet animated:YES completion:nil];
+}
+
+- (void)runVerifyBackupAtPath:(NSString *)path title:(NSString *)title {
+    [self setBusyState:YES title:@"校验中…"];
+    __weak typeof(self) ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BackupManagerViewController *sBg = ws;
+        if (!sBg) return;
+        NSDictionary *ver = [sBg->_eng verifyBackupAtPath:path];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BackupManagerViewController *s = ws;
+            if (!s) return;
+            [s setBusyState:NO title:nil];
+            [s showSimpleAlert:title msg:(ver[@"summary"] ?: @"无校验结果")];
+        });
+    });
+}
+
+- (void)confirmRestoreBackupAtPath:(NSString *)path title:(NSString *)title {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:[NSString stringWithFormat:@"从「%@」完整恢复？", title]
+                                                              message:@"恢复前会自动校验 SHA-256，并先保存当前状态为 pre_restore_* 安全点（选错也能随时还原）。\n\n恢复完成后需【手动关机再开机】生效。"
+                                                       preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) ws = self;
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"确认恢复" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _) {
+        [ws runRestoreBackupAtPath:path title:title];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+- (void)runRestoreBackupAtPath:(NSString *)path title:(NSString *)title {
+    [self setBusyState:YES title:@"正在恢复…"];
+    __weak typeof(self) ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BackupManagerViewController *sBg = ws;
+        if (!sBg) return;
+        StandaloneEngine *engRef = sBg->_eng;
+        BOOL okA = [sBg ensureAccessForBackupOp];
+        BOOL ok = NO;
+        NSError *err = nil;
+        if (!okA) {
+            err = [NSError errorWithDomain:@"SAGA" code:1001 userInfo:@{NSLocalizedDescriptionKey: @"暂时未获取系统目录写入权限，未做任何改动。"}];
+        } else {
+            @try { ok = [engRef restoreFromBackupPath:path error:&err]; }
+            @catch (NSException *ex) { err = [NSError errorWithDomain:@"SAGA" code:1099 userInfo:@{NSLocalizedDescriptionKey: ex.reason ?: @"恢复异常"}]; }
+        }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BackupManagerViewController *s = ws;
+            if (!s) return;
+            [s setBusyState:NO title:nil];
+            [s reloadBackups];
+            if (ok) {
+                [s showSimpleAlert:@"恢复完成 ✅"
+                               msg:[NSString stringWithFormat:@"已还原备份「%@」，恢复前状态已自动保存为 pre_restore_* 安全点。\n\n请【手动关机再开机】使配置生效。", title]];
+            } else {
+                [s showSimpleAlert:@"恢复未完成" msg:(err.localizedDescription ?: @"未知错误")];
+            }
+        });
+    });
+}
+
+- (void)runExportBackupAtPath:(NSString *)path anchorView:(UIView *)anchor {
+    [self setBusyState:YES title:@"打包导出…"];
+    __weak typeof(self) ws = self;
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        BackupManagerViewController *sBg = ws;
+        if (!sBg) return;
+        NSError *err = nil;
+        NSURL *outURL = nil;
+        @try { outURL = [sBg->_eng exportBackupAtPath:path error:&err]; }
+        @catch (NSException *ex) { err = [NSError errorWithDomain:@"SAGA" code:1099 userInfo:@{NSLocalizedDescriptionKey: ex.reason ?: @"导出异常"}]; }
+        dispatch_async(dispatch_get_main_queue(), ^{
+            BackupManagerViewController *s = ws;
+            if (!s) return;
+            [s setBusyState:NO title:nil];
+            if (outURL) {
+                UIActivityViewController *av = [[UIActivityViewController alloc] initWithActivityItems:@[outURL] applicationActivities:nil];
+                av.popoverPresentationController.sourceView = anchor ?: s.view;
+                av.popoverPresentationController.sourceRect = anchor ? anchor.bounds : s.view.bounds;
+                [s presentViewController:av animated:YES completion:nil];
+            } else {
+                [s showSimpleAlert:@"导出未完成" msg:(err.localizedDescription ?: @"未知错误")];
+            }
+        });
+    });
+}
+
+- (void)confirmDeleteBackupAtPath:(NSString *)path title:(NSString *)title {
+    UIAlertController *a = [UIAlertController alertControllerWithTitle:@"删除此备份？"
+                                                              message:[NSString stringWithFormat:@"删除「%@」后不可撤销（不影响手机当前已生效的配置）。", title]
+                                                       preferredStyle:UIAlertControllerStyleAlert];
+    __weak typeof(self) ws = self;
+    [a addAction:[UIAlertAction actionWithTitle:@"取消" style:UIAlertActionStyleCancel handler:nil]];
+    [a addAction:[UIAlertAction actionWithTitle:@"删除" style:UIAlertActionStyleDestructive handler:^(UIAlertAction * _) {
+        BackupManagerViewController *s = ws;
+        if (!s) return;
+        NSError *err = nil;
+        BOOL ok = [s->_eng deleteBackupAtPath:path error:&err];
+        [s reloadBackups];
+        if (!ok) [s showSimpleAlert:@"删除失败" msg:(err.localizedDescription ?: @"未知错误")];
+    }]];
+    [self presentViewController:a animated:YES completion:nil];
+}
+
+@end
+
 #pragma mark - 单张 SIM 卡视图模型
 
 @interface SimCardBox : NSObject
@@ -1434,6 +1852,7 @@ static NSString *CBNGuideText(void) {
     NSTimer *_statusTimer;
     UILabel *_speedResultLabel;
     UIButton *_speedButton;
+    UILabel *_backupSubLabel;
 }
 
 - (void)viewDidLoad {
@@ -1474,6 +1893,7 @@ static NSString *CBNGuideText(void) {
 
 - (void)viewWillAppear:(BOOL)animated {
     [super viewWillAppear:animated];
+    [self refreshBackupCardSummary];
     [self startStatusTimer];
     __weak typeof(self) ws = self;
     dispatch_async(workQueue, ^{ [ws refreshBothSlotsReadOnly]; });
@@ -1553,6 +1973,38 @@ static NSString *CBNGuideText(void) {
     [_rootStack addArrangedSubview:_box1.cardView];
     [_rootStack addArrangedSubview:_box2.cardView];
 
+    // 安全备份与恢复（整卡可点击，上游 v1.4.0 模块）
+    UIStackView *bkStack = nil;
+    UIView *backupCard = MKCard(&bkStack, 2, UIEdgeInsetsMake(12, 18, 12, 18));
+
+    UILabel *bkTitle = MKLabel(@"安全备份与恢复", 17, UIFontWeightSemibold, CBNInk());
+    bkTitle.userInteractionEnabled = NO;
+    UILabel *bkArrow = MKLabel(@"›", 26, UIFontWeightRegular, CBNSub());
+    bkArrow.userInteractionEnabled = NO;
+    _backupSubLabel = MKLabel(@"手动备份 / 校验 / 导入导出 / 整机恢复", 12, UIFontWeightRegular, CBNSub());
+    _backupSubLabel.userInteractionEnabled = NO;
+
+    [backupCard addSubview:bkTitle];
+    [backupCard addSubview:bkArrow];
+    [backupCard addSubview:_backupSubLabel];
+    [NSLayoutConstraint activateConstraints:@[
+        [bkTitle.topAnchor constraintEqualToAnchor:backupCard.topAnchor constant:12],
+        [bkTitle.leadingAnchor constraintEqualToAnchor:backupCard.leadingAnchor constant:18],
+        [bkTitle.trailingAnchor constraintLessThanOrEqualToAnchor:bkArrow.leadingAnchor constant:-8],
+        [bkArrow.centerYAnchor constraintEqualToAnchor:backupCard.centerYAnchor],
+        [bkArrow.trailingAnchor constraintEqualToAnchor:backupCard.trailingAnchor constant:-18],
+        [_backupSubLabel.topAnchor constraintEqualToAnchor:bkTitle.bottomAnchor constant:2],
+        [_backupSubLabel.leadingAnchor constraintEqualToAnchor:bkTitle.leadingAnchor],
+        [_backupSubLabel.trailingAnchor constraintLessThanOrEqualToAnchor:bkArrow.leadingAnchor],
+        [_backupSubLabel.bottomAnchor constraintEqualToAnchor:backupCard.bottomAnchor constant:-12],
+        [backupCard.heightAnchor constraintGreaterThanOrEqualToConstant:72]
+    ]];
+    backupCard.userInteractionEnabled = YES;
+    [backupCard addGestureRecognizer:[[UITapGestureRecognizer alloc] initWithTarget:self action:@selector(onOpenBackups)]];
+    backupCard.accessibilityTraits = UIAccessibilityTraitButton;
+    [_rootStack addArrangedSubview:backupCard];
+    [self refreshBackupCardSummary];
+
     // 问题指南（独立玻璃入口卡）
     UIStackView *guideStack = nil;
     UIView *guideCard = MKCard(&guideStack, 2, UIEdgeInsetsMake(12, 18, 12, 18));
@@ -1615,7 +2067,7 @@ static NSString *CBNGuideText(void) {
     [_rootStack addArrangedSubview:bLogs];
 
     NSString *verStr = [[NSBundle mainBundle] objectForInfoDictionaryKey:@"CFBundleShortVersionString"] ?: @"1.0.0";
-    UILabel *ver = MKLabel([NSString stringWithFormat:@"v%@ · 支持移动 / 广电 / 联通 / 电信", verStr], 12, UIFontWeightRegular, [UIColor colorWithWhite:0.62 alpha:1]);
+    UILabel *ver = MKLabel([NSString stringWithFormat:@"v%@ · v1.4.0 内核 · 安全备份与恢复 / 独立5G开关", verStr], 12, UIFontWeightRegular, [UIColor colorWithWhite:0.62 alpha:1]);
     ver.textAlignment = NSTextAlignmentCenter;
     [_rootStack addArrangedSubview:ver];
 }
@@ -1803,6 +2255,10 @@ static NSString *CBNGuideText(void) {
     if (ready && priVer.length && ![priVer hasPrefix:@"未读取"] && ![priVer hasPrefix:@"系统默认"]) {
         if (sub.length) [sub appendString:@" · "];
         [sub appendFormat:@"PRI %@", priVer];
+    }
+    if (ready && st[@"sa_switch_on"] != nil) {
+        if (sub.length) [sub appendString:@" · "];
+        [sub appendString:([st[@"sa_switch_on"] boolValue] ? @"独立5G已开" : @"⚠️ 独立5G隐藏，点开启")];
     }
     if (!simMc.length && !ready) {
         if (sub.length) [sub appendString:@" · "];
@@ -2147,6 +2603,32 @@ static NSString *CBNGuideText(void) {
                                          downMbps, upMbps, latencyMs];
         });
     }];
+}
+
+- (void)refreshBackupCardSummary {
+    if (!_backupSubLabel) return;
+    NSArray<NSDictionary *> *all = [eng listAllBackups] ?: @[];
+    if (all.count == 0) {
+        _backupSubLabel.text = @"暂无备份，点此创建手动安全备份或导入备份文件";
+        return;
+    }
+    NSUInteger manualCnt = 0;
+    for (NSDictionary *bk in all) {
+        if ([bk[@"kind"] isEqualToString:@"manual"]) manualCnt++;
+    }
+    NSDictionary *latest = all.firstObject;
+    _backupSubLabel.text = [NSString stringWithFormat:@"共 %lu 份备份（手动 %lu）· 最近 %@",
+        (unsigned long)all.count, (unsigned long)manualCnt, latest[@"createdAt"] ?: @""];
+}
+
+- (void)onOpenBackups {
+    if (_isBusy) return;
+    BackupManagerViewController *vc = [[BackupManagerViewController alloc] init];
+    __weak typeof(self) ws = self;
+    vc.onBackupsChanged = ^{
+        [ws refreshBackupCardSummary];
+    };
+    [self.navigationController pushViewController:vc animated:YES];
 }
 
 #pragma mark - 问题指南 / 日志
