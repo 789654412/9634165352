@@ -12,6 +12,8 @@
 
 #import "AppDelegate.h"
 #import "ViewController.h"
+#import "CBNCustomUI.h"
+#import "StandaloneEngine.h"
 #import "CBNLicense.h"
 #import "CBNTrace.h"
 
