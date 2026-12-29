@@ -4457,7 +4457,8 @@ static NSInteger SA_IPCCLockAllDirs(NSString **errOut) {
         NSString *cur = [sim[@"CarrierDomain"] isKindOfClass:[NSString class]] ? sim[@"CarrierDomain"] : nil;
         NSString *impi = [sim[@"impiFormat"] isKindOfClass:[NSString class]] ? sim[@"impiFormat"] : nil;
         NSArray *impu = [sim[@"impuFormat"] isKindOfClass:[NSArray class]] ? sim[@"impuFormat"] : nil;
-        NSString *mnc = [mccmnc substringFromIndex:3];
+        // MNC 固定补零为 3 位：46011 → 011、46000 → 000、46001 → 001
+        NSString *mnc = [NSString stringWithFormat:@"%03ld", (long)[[mccmnc substringFromIndex:3] integerValue]];
         NSString *expect = [NSString stringWithFormat:@"ims.mnc%@.mcc460.3gppnetwork.org", mnc];
         BOOL fullMatch = [cur isEqualToString:expect]
             && [impi isEqualToString:@"imsi@carrierDomain"]
