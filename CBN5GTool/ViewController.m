@@ -925,30 +925,4 @@
     }];
 }
 
-- (void)refreshBackupCardSummary {
-    if (!_backupSubLabel) return;
-    NSArray<NSDictionary *> *all = [eng listAllBackups] ?: @[];
-    if (all.count == 0) {
-        _backupSubLabel.text = @"暂无备份，点此创建手动安全备份或导入备份文件";
-        return;
-    }
-    NSUInteger manualCnt = 0;
-    for (NSDictionary *bk in all) {
-        if ([bk[@"kind"] isEqualToString:@"manual"]) manualCnt++;
-    }
-    NSDictionary *latest = all.firstObject;
-    _backupSubLabel.text = [NSString stringWithFormat:@"共 %lu 份备份（手动 %lu）· 最近 %@",
-        (unsigned long)all.count, (unsigned long)manualCnt, latest[@"createdAt"] ?: @""];
-}
-
-- (void)onOpenBackups {
-    if (_isBusy) return;
-    BackupManagerViewController *vc = [[BackupManagerViewController alloc] init];
-    __weak typeof(self) ws = self;
-    vc.onBackupsChanged = ^{
-        [ws refreshBackupCardSummary];
-    };
-    [self.navigationController pushViewController:vc animated:YES];
-}
-
 @end
