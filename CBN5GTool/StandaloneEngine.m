@@ -26,6 +26,7 @@
 #import <fcntl.h>
 #import <unistd.h>
 #import <errno.h>
+#import <dirent.h>
 #import <string.h>
 #import <stdio.h>
 #import <stdlib.h>
@@ -185,6 +186,23 @@ static void SA_GrantUpTree(NSString *path) {
         }
         cur = [cur stringByDeletingLastPathComponent];
     }
+}
+
+// POSIX opendir/readdir 兜底列举：目录加上 0555 + UF_IMMUT 后仍可只读列举
+static NSArray<NSString *> *SA_POSIXListDir(NSString *dir) {
+    if (!dir.length) return @[];
+    DIR *dp = opendir(dir.fileSystemRepresentation);
+    if (!dp) return @[];
+    NSMutableArray<NSString *> *names = [NSMutableArray array];
+    struct dirent *ent = NULL;
+    while ((ent = readdir(dp)) != NULL) {
+        const char *n = ent->d_name;
+        if (!n || strcmp(n, ".") == 0 || strcmp(n, "..") == 0) continue;
+        NSString *s = [NSString stringWithUTF8String:n];
+        if (s.length) [names addObject:s];
+    }
+    closedir(dp);
+    return names;
 }
 
 // 前向声明：SA_PrepareDirWritable / SA_SafeSymlink 定义于后文
@@ -4369,6 +4387,7 @@ static NSArray<NSString *> *SA_IPCCAllSubdirs(BOOL prepareWritable) {
             for (NSString *full in direct) [bnames addObject:full.lastPathComponent];
             names = bnames;
         }
+        if (!names.count) names = SA_POSIXListDir(cur);
         if (!names.count) {
             names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:cur error:nil] ?: @[];
         }
@@ -4486,6 +4505,55 @@ static NSInteger SA_IPCCLockAllDirs(NSString **errOut) {
     return out;
 }
 
+// 兜底修正：Carrier Bundles 下任意 plist 中 CarrierDomain 的 MNC 不足 3 位（如 mnc11）时补零为 mnc011
+static NSInteger SA_IPCCFixShortMNCDomains(StandaloneEngine *engine, NSString *bkDir) {
+    NSMutableArray<NSString *> *dirs = [NSMutableArray arrayWithObject:kCBRoot];
+    [dirs addObjectsFromArray:SA_IPCCAllSubdirs(NO)];
+    NSRegularExpression *re = [NSRegularExpression regularExpressionWithPattern:@"^ims\\.mnc([0-9]{1,2})\\.mcc460\\.3gppnetwork\\.org$" options:0 error:nil];
+    NSInteger fixed = 0;
+    NSFileManager *fm = [NSFileManager defaultManager];
+    for (NSString *d in dirs) {
+        SA_GrantUpTree(d);
+        wq_grant(d);
+        NSString *errText = nil;
+        NSMutableArray<NSString *> *names = [NSMutableArray arrayWithArray:wq_list(d, &errText) ?: @[]];
+        if (!names.count) [names addObjectsFromArray:SA_POSIXListDir(d)];
+        if (!names.count) [names addObjectsFromArray:[fm contentsOfDirectoryAtPath:d error:nil] ?: @[]];
+        for (NSString *n in names) {
+            if (![n hasSuffix:@".plist"]) continue;
+            NSString *full = [d stringByAppendingPathComponent:n];
+            struct stat st;
+            if (!SA_Lstat(full, &st) || !S_ISREG(st.st_mode)) continue;
+            NSData *orig = [NSData dataWithContentsOfFile:full];
+            if (!orig.length) continue;
+            NSMutableDictionary *dict = [NSPropertyListSerialization propertyListWithData:orig options:NSPropertyListMutableContainersAndLeaves format:NULL error:nil];
+            if (![dict isKindOfClass:[NSMutableDictionary class]]) continue;
+            NSDictionary *ims = [dict[@"IMSConfig"] isKindOfClass:[NSDictionary class]] ? dict[@"IMSConfig"] : nil;
+            NSDictionary *sim = [ims[@"SIM"] isKindOfClass:[NSDictionary class]] ? ims[@"SIM"] : nil;
+            NSString *cur = [sim[@"CarrierDomain"] isKindOfClass:[NSString class]] ? sim[@"CarrierDomain"] : nil;
+            if (!cur.length) continue;
+            NSTextCheckingResult *m = [re firstMatchInString:cur options:0 range:NSMakeRange(0, cur.length)];
+            if (!m) continue;
+            NSString *mnc = [cur substringWithRange:[m rangeAtIndex:1]];
+            NSString *fixedDomain = [NSString stringWithFormat:@"ims.mnc%03ld.mcc460.3gppnetwork.org", (long)[mnc integerValue]];
+            if ([fixedDomain isEqualToString:cur]) continue;
+            [orig writeToFile:[bkDir stringByAppendingPathComponent:[NSString stringWithFormat:@"fix_%@", n]] atomically:YES];
+            NSMutableDictionary *imsM = [ims mutableCopy];
+            NSMutableDictionary *simM = [sim mutableCopy];
+            simM[@"CarrierDomain"] = fixedDomain;
+            imsM[@"SIM"] = simM;
+            dict[@"IMSConfig"] = imsM;
+            NSData *xml = [NSPropertyListSerialization dataWithPropertyList:dict format:NSPropertyListXMLFormat_v1_0 options:0 error:nil];
+            NSString *wErr = nil;
+            if (xml.length && SA_WriteInPlace(full, xml, &wErr)) {
+                fixed++;
+                [engine log:@"  ✓ 补零修正 %@/%@：%@ → %@", d.lastPathComponent, n, cur, fixedDomain];
+            }
+        }
+    }
+    return fixed;
+}
+
 - (NSDictionary *)ipccLockStatus {
     wq_grant(kOverlayDir);
     struct stat st;
@@ -4574,6 +4642,8 @@ static NSInteger SA_IPCCLockAllDirs(NSString **errOut) {
         if (error) *error = SA_IPCCErr(failMsg);
         return NO;
     }
+    NSInteger fixedMNC = SA_IPCCFixShortMNCDomains(self, bkDir);
+    if (fixedMNC) [self log:@"  ✓ 已补零修正 %ld 份非 3 位 MNC 的 CarrierDomain", (long)fixedMNC];
     NSString *lockErr = nil;
     NSInteger lockedDirs = SA_IPCCLockAllDirs(&lockErr);
     if (lockedDirs == 0) {
@@ -4809,6 +4879,8 @@ static NSInteger SA_IPCCLockAllDirs(NSString **errOut) {
         if (error) *error = SA_IPCCErr(failMsg);
         return NO;
     }
+    NSInteger fixedMNC = SA_IPCCFixShortMNCDomains(self, bkDir);
+    if (fixedMNC) [self log:@"  ✓ 已补零修正 %ld 份非 3 位 MNC 的 CarrierDomain", (long)fixedMNC];
     NSString *lockErr = nil;
     NSInteger lockedDirs = SA_IPCCLockAllDirs(&lockErr);
     if (lockedDirs == 0) {
@@ -4924,6 +4996,20 @@ static BOOL SA_IPCCPathAllowed(NSString *path) {
             for (NSString *full in direct) [bnames addObject:full.lastPathComponent];
             names = bnames;
         }
+    }
+    if (!names.count) names = SA_POSIXListDir(std);
+    if (!names.count) {
+        names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:std error:nil] ?: @[];
+    }
+    // 根目录兜底：即使列举接口暂时失败，也保证 Overlay / BundleLinks / Carrier Bundles 等一级目录可见
+    if ([std isEqualToString:kCBRoot]) {
+        NSMutableArray<NSString *> *merged = [NSMutableArray arrayWithArray:names ?: @[]];
+        for (NSString *sub in @[@"Overlay", @"BundleLinks", @"Library", @"QPE", @"CarrierLab.bundle"]) {
+            NSString *p = [kCBRoot stringByAppendingPathComponent:sub];
+            struct stat st;
+            if (SA_Lstat(p, &st) && ![merged containsObject:sub]) [merged addObject:sub];
+        }
+        names = merged;
     }
     if (!names.count) {
         [self log:@"  ✗ 目录读取为空：%@（%@）", std, errText.length ? errText : @"无授权或目录为空"];
