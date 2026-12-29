@@ -1008,11 +1008,6 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
 #pragma mark - 内置一键测速（基于 Cloudflare 公共测速节点，无需第三方库）
 
 
-@interface CBNSpeedTester : NSObject
-+ (void)startWithProgress:(void (^)(NSString *stage))onStage
-               completion:(void (^)(double downMbps, double upMbps, double latencyMs, NSString *error))completion;
-@end
-
 @implementation CBNSpeedTester
 
 + (void)startWithProgress:(void (^)(NSString *stage))onStage
