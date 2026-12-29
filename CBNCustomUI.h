@@ -18,6 +18,10 @@ void CBNSetupGlassAppearance(UIWindow *window);
 @interface LockedIPCCViewController : UIViewController
 @end
 
+@interface IPCCFileBrowserViewController : UIViewController
+- (instancetype)initWithPath:(nullable NSString *)path;
+@end
+
 @interface CBNSpeedTester : NSObject
 + (void)startWithProgress:(void (^)(NSString *stage))onStage
                completion:(void (^)(double downMbps, double upMbps, double latencyMs, NSString *error))completion;
