@@ -1,0 +1,18 @@
+本软件为 iphone18promax5ga（运营商 5GA 助手）的修改版，依据 GNU GPL v3.0-or-later 授权发布。
+
+原项目：iphone18promax5ga（Operator 5GA Helper / 运营商5GA助手）
+原著作权人：biglod <biglod@163.com>
+官方仓库：https://github.com/biglod/iphone18promax5ga
+原许可证：GPL-3.0-or-later（见 LICENSE；第三方组件署名见 NOTICE.txt）
+
+修改者：xiaowang
+修改日期：2026-12-29
+修改内容：
+- 移除赞赏支持、问题指南、赞助海报及推广文案；
+- 增加「18 Pro 锁定 IPCC」双卡识别、分别锁定、恢复默认与目录查看；
+- 增加 16 位 HMAC 激活码与设备信息上报；
+- 增加内置一键测速、日志精简、iOS 27 SceneDelegate 生命周期适配；
+- 调整品牌名称、Bundle ID 与构建脚本。
+
+本修改版不代表原作者 biglod 开发、授权或背书。分发本软件时请完整保留
+LICENSE、NOTICE.txt、本文件及全部版权声明，并按 GPL-3.0 第 6 条提供对应源代码。

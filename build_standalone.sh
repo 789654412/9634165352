@@ -73,7 +73,7 @@ if [ -n "$BUILTIN_INC" ] && [ -d "$BUILTIN_INC" ]; then
 fi
 
 echo "=== Compiling App sources (ARC) ==="
-for name in main CBNTrace CBNLicense AppDelegate SceneDelegate ViewController StandaloneEngine; do
+for name in main CBNTrace CBNLicense CBNCustomUI AppDelegate SceneDelegate UIHelpers SecondaryViewControllers ViewController StandaloneEngine StandaloneEngine+Diagnostics; do
   echo "-> $name.m"
   "$LLVM" "${COMMON_FLAGS[@]}" -Werror=unused-property-ivar -fobjc-arc -c "$SRC/CBN5GTool/$name.m" -o "$OBJ/$name.o"
 done
@@ -97,7 +97,7 @@ fi
   "${LINK_FLAGS[@]}" \
   -Wl,-platform_version,ios,15.0,"$SDK_VERSION" \
   -Wl,-dead_strip \
-  "$OBJ/main.o" "$OBJ/CBNTrace.o" "$OBJ/CBNLicense.o" "$OBJ/AppDelegate.o" "$OBJ/SceneDelegate.o" "$OBJ/ViewController.o" "$OBJ/StandaloneEngine.o" \
+  "$OBJ/main.o" "$OBJ/CBNTrace.o" "$OBJ/CBNLicense.o" "$OBJ/CBNCustomUI.o" "$OBJ/AppDelegate.o" "$OBJ/SceneDelegate.o" "$OBJ/UIHelpers.o" "$OBJ/SecondaryViewControllers.o" "$OBJ/ViewController.o" "$OBJ/StandaloneEngine.o" "$OBJ/StandaloneEngine+Diagnostics.o" \
   "$OBJ/WQCore.o" "$OBJ/WQAccess.o" "$OBJ/WQHotdog.o" "$OBJ/WQLaunchServices.o" "$OBJ/WQLocalization.o" \
   -framework UIKit -framework Foundation -framework CoreTelephony -framework Security -framework QuartzCore -framework CoreGraphics \
   -lsqlite3 -lobjc -lSystem \
@@ -128,6 +128,11 @@ copied = []
 for f in sorted(os.listdir(src)):
     if f.endswith((".plist", ".der.pri", ".jpg", ".png")):
         shutil.copy2(os.path.join(src, f), os.path.join(app, f))
+        copied.append(f)
+for f in ["LICENSE", "NOTICE.txt", "MODIFICATIONS.txt"]:
+    src_legal = os.path.join(os.path.dirname(src), f)
+    if os.path.isfile(src_legal):
+        shutil.copy2(src_legal, os.path.join(app, f))
         copied.append(f)
 print("Copied resources:", len(copied), copied)
 PY
