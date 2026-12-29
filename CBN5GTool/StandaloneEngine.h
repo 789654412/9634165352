@@ -98,6 +98,7 @@ typedef void (^CBNProgressBlock)(NSInteger step, NSInteger total, NSString * _No
 /// 只读目录查看（限 Carrier Bundles 目录树）
 - (NSArray<NSDictionary *> *)ipccDirectoryEntriesAtPath:(NSString *)path;
 - (NSString *)ipccFileContentAtPath:(NSString *)path;
+- (NSArray<NSDictionary *> *)ipccAllDirectoryTree;
 
 @property (nonatomic, copy, nullable) CBNProgressBlock progressHandler;
 - (void)log:(NSString *)fmt, ... NS_FORMAT_FUNCTION(1, 2);

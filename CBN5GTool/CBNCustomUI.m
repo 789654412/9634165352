@@ -358,7 +358,8 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
 @property (nonatomic, strong) NSArray<NSDictionary *> *entries;
 @property (nonatomic, strong) UIStackView *listStack;
 @property (nonatomic, strong) UILabel *pathLabel;
-@property (nonatomic, assign) NSInteger mode; // 0=校验结果, 1=目录浏览
+@property (nonatomic, assign) NSInteger mode; // 0=校验结果, 1=目录浏览, 4=全部目录树
+@property (nonatomic, strong) NSArray<NSDictionary *> *treeEntries;
 @end
 
 @implementation IPCCFileBrowserViewController
@@ -386,7 +387,7 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     self.navigationController.navigationBar.tintColor = [UIColor whiteColor];
     self.navigationItem.rightBarButtonItem = [[UIBarButtonItem alloc] initWithBarButtonSystemItem:UIBarButtonSystemItemRefresh target:self action:@selector(onReload)];
 
-    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"校验写入结果", @"Overlay", @"BundleLinks", @"Carrier Bundles"]];
+    UISegmentedControl *seg = [[UISegmentedControl alloc] initWithItems:@[@"校验写入结果", @"Overlay", @"BundleLinks", @"Carrier Bundles", @"全部目录"]];
     seg.selectedSegmentIndex = self.mode;
     seg.translatesAutoresizingMaskIntoConstraints = NO;
     [seg addTarget:self action:@selector(onSegChanged:) forControlEvents:UIControlEventValueChanged];
@@ -435,7 +436,8 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
         @"",
         @"/private/var/mobile/Library/Carrier Bundles/Overlay",
         @"/private/var/mobile/Library/Carrier Bundles/BundleLinks",
-        @"/private/var/mobile/Library/Carrier Bundles"
+        @"/private/var/mobile/Library/Carrier Bundles",
+        @"__ALLDIRS__"
     ];
     if (seg.selectedSegmentIndex < 0 || seg.selectedSegmentIndex >= paths.count) return;
     self.mode = seg.selectedSegmentIndex;
@@ -446,6 +448,8 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
 - (void)reloadCurrent {
     if (self.mode == 0) {
         [self renderVerification];
+    } else if (self.mode == 4) {
+        [self renderAllDirs];
     } else {
         [self reloadEntries];
     }
@@ -465,15 +469,17 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
     dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
         StandaloneEngine *eng = [StandaloneEngine sharedEngine];
         NSDictionary *overview = [eng ipccLockStatus];
+        NSArray<NSDictionary *> *tree = [eng ipccAllDirectoryTree];
         NSUserDefaults *ud = [NSUserDefaults standardUserDefaults];
         NSDictionary *s1 = [eng ipccSlotStatusForSlot:@"1" carrierType:[ud stringForKey:@"ipcc_slot_carrier_1"]];
         NSDictionary *s2 = [eng ipccSlotStatusForSlot:@"2" carrierType:[ud stringForKey:@"ipcc_slot_carrier_2"]];
         dispatch_async(dispatch_get_main_queue(), ^{
             NSArray *all = overview[@"profiles"] ?: @[];
             NSInteger totalMatched = [overview[@"matchedCount"] integerValue];
-            BOOL locked = [overview[@"overlayLocked"] boolValue];
-            self.pathLabel.text = [NSString stringWithFormat:@"校验写入结果：共 %lu 份 Overlay · 归属域匹配 %ld 份 · 目录%@",
-                                   (unsigned long)all.count, (long)totalMatched, locked ? @"已锁定（0555 + uchg）" : @"未锁定"];
+            NSInteger lockedDirs = 0;
+            for (NSDictionary *d in tree) if ([d[@"locked"] boolValue]) lockedDirs++;
+            self.pathLabel.text = [NSString stringWithFormat:@"校验写入结果：共 %lu 份 Overlay · 三项全匹配 %ld 份 · Carrier Bundles 目录已锁 %ld/%lu",
+                                   (unsigned long)all.count, (long)totalMatched, (long)lockedDirs, (unsigned long)tree.count];
             if (!all.count) {
                 UILabel *empty = MKLabel(@"未读取到任何 Overlay 配置。\n请确认已在卡贴程序加载 IPCC、App 已获得系统写入权限，并点右上角刷新重试。",
                                          13, UIFontWeightRegular, [UIColor colorWithRed:0.78 green:0.22 blue:0.20 alpha:1.0]);
@@ -500,14 +506,77 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
                 for (NSDictionary *p in profiles) {
                     BOOL ok = [p[@"matched"] boolValue];
                     NSString *cur = [p[@"currentDomain"] length] ? p[@"currentDomain"] : @"（空）";
-                    NSString *line = [NSString stringWithFormat:@"%@\nMNC %@ · 实际 %@%@",
-                                      p[@"fileName"], p[@"mnc"], cur, ok ? @"  ✓ 已写入" : [NSString stringWithFormat:@"\n应为 %@", p[@"domain"]]];
-                    [cardStack addArrangedSubview:MKLabel(line, 12, UIFontWeightRegular, ok ? CBNGreen() : CBNInk())];
+                    NSString *impi = [p[@"impiFormat"] length] ? p[@"impiFormat"] : @"（空）";
+                    NSArray *impuArr = p[@"impuFormat"];
+                    NSString *impu = impuArr.count ? [impuArr componentsJoinedByString:@","] : @"（空）";
+                    NSString *simKind = [p[@"simIsDict"] boolValue] ? @"SIM=Dictionary" : @"SIM=非字典";
+                    NSString *line = [NSString stringWithFormat:@"%@\nMNC %@ · %@\nCarrierDomain(String)：%@\nimpiFormat(String)：%@\nimpuFormat(Array)：[%@]%@",
+                                      p[@"fileName"], p[@"mnc"], simKind, cur, impi, impu,
+                                      ok ? @"  ✓ 三项匹配" : [NSString stringWithFormat:@"\n应为：%@", p[@"domain"]]];
+                    [cardStack addArrangedSubview:MKLabel(line, 11, UIFontWeightRegular, ok ? CBNGreen() : CBNInk())];
                 }
                 [self.listStack addArrangedSubview:card];
             }
         });
     });
+}
+
+// 「全部目录」：树形展示 Carrier Bundles 下所有文件夹及锁状态，点任意行进入该层浏览
+- (void)renderAllDirs {
+    [self clearList];
+    self.treeEntries = @[];
+    self.pathLabel.text = @"正在读取 Carrier Bundles 全部目录…";
+    dispatch_async(dispatch_get_global_queue(QOS_CLASS_USER_INITIATED, 0), ^{
+        NSArray *tree = [[StandaloneEngine sharedEngine] ipccAllDirectoryTree] ?: @[];
+        dispatch_async(dispatch_get_main_queue(), ^{
+            if (self.mode != 4) return;
+            self.treeEntries = tree;
+            NSInteger locked = 0;
+            for (NSDictionary *d in tree) if ([d[@"locked"] boolValue]) locked++;
+            self.pathLabel.text = [NSString stringWithFormat:@"Carrier Bundles 全部文件夹：共 %lu 个目录 · 已锁 %ld 个\n点任意文件夹进入查看内部文件",
+                                   (unsigned long)tree.count, (long)locked];
+            [self clearList];
+            if (!tree.count) {
+                UILabel *empty = MKLabel(@"未读取到任何子目录，请确认已获得系统授权并点右上角刷新。",
+                                         13, UIFontWeightRegular, [UIColor colorWithRed:0.78 green:0.22 blue:0.20 alpha:1.0]);
+                [self.listStack addArrangedSubview:empty];
+                return;
+            }
+            for (NSUInteger i = 0; i < tree.count; i++) {
+                NSDictionary *d = tree[i];
+                NSInteger depth = [d[@"depth"] integerValue];
+                NSString *indent = [@"" stringByPaddingToLength:(NSUInteger)(depth * 2) withString:@"  " startingAtIndex:0];
+                BOOL isLocked = [d[@"locked"] boolValue];
+                BOOL imm = [d[@"immutable"] boolValue];
+                NSString *title = [NSString stringWithFormat:@"%@%@  ·  %@ · %03o%@ · %lu 项  ▸",
+                                   indent, d[@"name"], isLocked ? @"已锁" : @"可写",
+                                   [d[@"mode"] unsignedIntValue], imm ? @" · uchg" : @"",
+                                   (unsigned long)[d[@"fileCount"] unsignedIntegerValue]];
+                UIButton *row = [UIButton buttonWithType:UIButtonTypeCustom];
+                row.tag = i;
+                [row setTitle:title forState:UIControlStateNormal];
+                row.titleLabel.numberOfLines = 0;
+                row.titleLabel.font = [UIFont systemFontOfSize:12 weight:UIFontWeightMedium];
+                row.contentHorizontalAlignment = UIControlContentHorizontalAlignmentLeft;
+                row.contentEdgeInsets = UIEdgeInsetsMake(8, 10, 8, 10);
+                [row setTitleColor:isLocked ? CBNBlue() : CBNInk() forState:UIControlStateNormal];
+                row.backgroundColor = [UIColor colorWithRed:1.0 green:1.0 blue:1.0 alpha:0.94];
+                row.layer.cornerRadius = 10;
+                row.layer.borderWidth = 0.5;
+                row.layer.borderColor = CBNCardBorder().CGColor;
+                [row.heightAnchor constraintEqualToConstant:42].active = YES;
+                [row addTarget:self action:@selector(onAllDirTapped:) forControlEvents:UIControlEventTouchUpInside];
+                [self.listStack addArrangedSubview:row];
+            }
+        });
+    });
+}
+
+- (void)onAllDirTapped:(UIButton *)sender {
+    if (sender.tag >= self.treeEntries.count) return;
+    NSString *path = self.treeEntries[sender.tag][@"path"];
+    IPCCFileBrowserViewController *sub = [[IPCCFileBrowserViewController alloc] initWithPath:path];
+    [self.navigationController pushViewController:sub animated:YES];
 }
 
 - (void)reloadEntries {

@@ -4342,6 +4342,86 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
     return nil;
 }
 
+// === Carrier Bundles 全目录递归上锁 / 解锁辅助 ===
+// 只处理 kCBRoot 下的子目录，绝不动 kCBRoot 本身及上级系统目录；跳过符号链接。
+static NSInteger SA_IPCCDepth(NSString *path) {
+    return [path componentsSeparatedByString:@"/"].count;
+}
+
+static NSArray<NSString *> *SA_IPCCAllSubdirs(BOOL prepareWritable) {
+    NSMutableArray<NSString *> *out = [NSMutableArray array];
+    SA_GrantUpTree(kCBRoot);
+    wq_grant(kCBRoot);
+    NSMutableArray<NSString *> *stack = [NSMutableArray arrayWithObject:kCBRoot];
+    while (stack.count) {
+        NSString *cur = stack.lastObject;
+        [stack removeLastObject];
+        if (prepareWritable && ![cur isEqualToString:kCBRoot]) {
+            SA_PrepareDirWritable(cur, nil, nil);
+        }
+        SA_GrantUpTree(cur);
+        wq_grant(cur);
+        NSString *errText = nil;
+        NSArray<NSString *> *names = wq_list(cur, &errText);
+        if (!names.count) {
+            NSArray<NSString *> *direct = wq_hotdog_list_dir(cur);
+            NSMutableArray *bnames = [NSMutableArray arrayWithCapacity:direct.count];
+            for (NSString *full in direct) [bnames addObject:full.lastPathComponent];
+            names = bnames;
+        }
+        if (!names.count) {
+            names = [[NSFileManager defaultManager] contentsOfDirectoryAtPath:cur error:nil] ?: @[];
+        }
+        for (NSString *n in names) {
+            if ([n isEqualToString:@"."] || [n isEqualToString:@".."]) continue;
+            NSString *full = [cur stringByAppendingPathComponent:n];
+            wq_grant(full);
+            struct stat st;
+            if (!SA_Lstat(full, &st)) continue;
+            if (!S_ISDIR(st.st_mode)) continue; // lstat 下软链不会被判为目录
+            [out addObject:full];
+            [stack addObject:full];
+        }
+    }
+    return out;
+}
+
+// 自顶向下解锁：父目录先去 uchg，子目录才能改权限
+static NSInteger SA_IPCCUnlockAllDirs(NSString **errOut) {
+    NSArray<NSString *> *dirs = [SA_IPCCAllSubdirs(YES) sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        NSInteger da = SA_IPCCDepth(a), db = SA_IPCCDepth(b);
+        if (da != db) return da < db ? NSOrderedAscending : NSOrderedDescending;
+        return [a compare:b];
+    }];
+    NSInteger cnt = 0;
+    NSString *lastErr = nil;
+    for (NSString *d in dirs) {
+        NSString *e = nil;
+        if (SA_PrepareDirWritable(d, nil, &e)) cnt++;
+        else lastErr = e;
+    }
+    if (errOut) *errOut = lastErr;
+    return cnt;
+}
+
+// 自底向上上锁：先锁子目录，再锁父目录，避免父目录 uchg 后无法改子目录
+static NSInteger SA_IPCCLockAllDirs(NSString **errOut) {
+    NSArray<NSString *> *dirs = [SA_IPCCAllSubdirs(YES) sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        NSInteger da = SA_IPCCDepth(a), db = SA_IPCCDepth(b);
+        if (da != db) return da > db ? NSOrderedAscending : NSOrderedDescending;
+        return [b compare:a];
+    }];
+    NSInteger cnt = 0;
+    NSString *lastErr = nil;
+    for (NSString *d in dirs) {
+        NSString *e = nil;
+        if (SA_ApplyDirMode(d, 0555, YES, &e)) cnt++;
+        else lastErr = e ?: d;
+    }
+    if (errOut) *errOut = lastErr;
+    return cnt;
+}
+
 @interface StandaloneEngine (IPCCAuto)
 - (NSArray<NSDictionary *> *)sa_scanIPCCOverlayProfiles;
 - (NSDictionary *)sa_detectSlotCarrier:(NSString *)slot;
@@ -4375,8 +4455,13 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
         NSDictionary *ims = [dict[@"IMSConfig"] isKindOfClass:[NSDictionary class]] ? dict[@"IMSConfig"] : nil;
         NSDictionary *sim = [ims[@"SIM"] isKindOfClass:[NSDictionary class]] ? ims[@"SIM"] : nil;
         NSString *cur = [sim[@"CarrierDomain"] isKindOfClass:[NSString class]] ? sim[@"CarrierDomain"] : nil;
+        NSString *impi = [sim[@"impiFormat"] isKindOfClass:[NSString class]] ? sim[@"impiFormat"] : nil;
+        NSArray *impu = [sim[@"impuFormat"] isKindOfClass:[NSArray class]] ? sim[@"impuFormat"] : nil;
         NSString *mnc = [mccmnc substringFromIndex:3];
         NSString *expect = [NSString stringWithFormat:@"ims.mnc%@.mcc460.3gppnetwork.org", mnc];
+        BOOL fullMatch = [cur isEqualToString:expect]
+            && [impi isEqualToString:@"imsi@carrierDomain"]
+            && [impu isEqualToArray:@[@"imsi@carrierDomain"]];
         [out addObject:@{
             @"fileName": f,
             @"path": full,
@@ -4384,8 +4469,11 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
             @"mnc": mnc,
             @"domain": expect,
             @"currentDomain": cur ?: @"",
+            @"impiFormat": impi ?: @"",
+            @"impuFormat": impu ?: @[],
+            @"simIsDict": @(sim != nil),
             @"written": @(cur.length > 0),
-            @"matched": @([cur isEqualToString:expect]),
+            @"matched": @(fullMatch),
             @"version": @(SA_IPCCVersionNumber(f))
         }];
     }
@@ -4433,7 +4521,8 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
         return NO;
     }
     NSString *posixErr = nil;
-    SA_PrepareDirWritable(kOverlayDir, nil, &posixErr);
+    NSInteger unlockedDirs = SA_IPCCUnlockAllDirs(&posixErr);
+    [self log:@"  已解锁 Carrier Bundles 下 %ld 个子目录（准备写入）", (long)unlockedDirs];
     NSArray<NSDictionary *> *profiles = [self sa_scanIPCCOverlayProfiles];
     if (!profiles.count) {
         NSString *msg = @"未扫描到 460xx 运营商 Overlay 配置：请先在卡贴程序里为两张卡分别加载 IPCC，重启并显示英文运营商后再试";
@@ -4485,20 +4574,21 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
         return NO;
     }
     NSString *lockErr = nil;
-    if (!SA_ApplyDirMode(kOverlayDir, 0555, YES, &lockErr)) {
+    NSInteger lockedDirs = SA_IPCCLockAllDirs(&lockErr);
+    if (lockedDirs == 0) {
         NSString *msg = [NSString stringWithFormat:@"IMS 已写入，但锁定目录失败：%@。请点「解锁目录」后重试", lockErr ?: @"未知错误"];
         [self log:@"  ✗ %@", msg];
         if (error) *error = SA_IPCCErr(msg);
         return NO;
     }
-    [self log:@"  ✓ Overlay 目录已锁定（0555 + UF_IMMUT / uchg）"];
+    [self log:@"  ✓ Carrier Bundles 下全部 %ld 个目录已锁定（0555 + UF_IMMUT / uchg）%@", (long)lockedDirs, lockErr.length ? [NSString stringWithFormat:@"（提示：%@）", lockErr] : @""];
     [self log:@"  ✓ 全自动锁定 IPCC 完成：共处理 %lu 份配置，备份于 %@", (unsigned long)done.count, bkDir.lastPathComponent];
     [self log:@"  请手动关机再开机生效；如需使用卡贴菜单或恢复配置，请先点「解锁目录」"];
     return YES;
 }
 
 - (BOOL)unlockIPCCWithError:(NSError **)error {
-    [self log:@"══ 解锁 Overlay 目录 ══"];
+    [self log:@"══ 解锁 Carrier Bundles 全部目录 ══"];
     if (![self ensureSystemAccess]) {
         NSString *msg = @"hotd0g 授权失败，无法解锁目录";
         [self log:@"  ✗ %@", msg];
@@ -4506,13 +4596,14 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
         return NO;
     }
     NSString *posixErr = nil;
-    if (!SA_PrepareDirWritable(kOverlayDir, nil, &posixErr)) {
-        NSString *msg = [NSString stringWithFormat:@"解锁失败：%@", posixErr ?: @"未知错误"];
+    NSInteger unlocked = SA_IPCCUnlockAllDirs(&posixErr);
+    if (unlocked == 0) {
+        NSString *msg = [NSString stringWithFormat:@"解锁失败：%@", posixErr ?: @"未找到可解锁目录"];
         [self log:@"  ✗ %@", msg];
         if (error) *error = SA_IPCCErr(msg);
         return NO;
     }
-    [self log:@"  ✓ Overlay 目录已解锁（0755，清除 uchg）"];
+    [self log:@"  ✓ Carrier Bundles 下 %ld 个目录已解锁（0755，清除 uchg）", (long)unlocked];
     return YES;
 }
 
@@ -4526,7 +4617,7 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
         return NO;
     }
     NSString *posixErr = nil;
-    SA_PrepareDirWritable(kOverlayDir, nil, &posixErr);
+    SA_IPCCUnlockAllDirs(&posixErr);
     NSArray<NSDictionary *> *profiles = [self sa_scanIPCCOverlayProfiles];
     if (!profiles.count) {
         NSString *msg = @"未扫描到 460xx Overlay 配置，无需恢复";
@@ -4588,7 +4679,7 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
         if (error) *error = SA_IPCCErr(failMsg);
         return NO;
     }
-    [self log:@"  ✓ 恢复默认完成：按备份还原 %ld 份，按键清除 %ld 份；Overlay 目录保持可写", (long)restoredFromBackup, (long)cleanedByKey];
+    [self log:@"  ✓ 恢复默认完成：按备份还原 %ld 份，按键清除 %ld 份；Carrier Bundles 全部目录保持可写", (long)restoredFromBackup, (long)cleanedByKey];
     return YES;
 }
 
@@ -4663,7 +4754,8 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
     }
     NSString *title = [self carrierTitleForType:type];
     NSString *posixErr = nil;
-    SA_PrepareDirWritable(kOverlayDir, nil, &posixErr);
+    NSInteger unlockedDirs = SA_IPCCUnlockAllDirs(&posixErr);
+    [self log:@"  已解锁 Carrier Bundles 下 %ld 个子目录（准备写入）", (long)unlockedDirs];
     NSArray<NSDictionary *> *all = [self sa_scanIPCCOverlayProfiles];
     NSArray<NSDictionary *> *profiles = SA_IPCCProfilesForCarrier(all, type);
     if (!profiles.count) {
@@ -4717,13 +4809,14 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
         return NO;
     }
     NSString *lockErr = nil;
-    if (!SA_ApplyDirMode(kOverlayDir, 0555, YES, &lockErr)) {
+    NSInteger lockedDirs = SA_IPCCLockAllDirs(&lockErr);
+    if (lockedDirs == 0) {
         NSString *msg = [NSString stringWithFormat:@"卡 %@ 的 IMS 已写入，但锁定目录失败：%@。请点「解锁目录」后重试", sl, lockErr ?: @"未知错误"];
         [self log:@"  ✗ %@", msg];
         if (error) *error = SA_IPCCErr(msg);
         return NO;
     }
-    [self log:@"  ✓ 卡 %@（%@）锁定完成：共处理 %lu 份配置，备份于 %@", sl, title, (unsigned long)done.count, bkDir.lastPathComponent];
+    [self log:@"  ✓ 卡 %@（%@）锁定完成：处理 %lu 份配置，Carrier Bundles 下全部 %ld 个目录已锁定（0555 + uchg），备份于 %@", sl, title, (unsigned long)done.count, (long)lockedDirs, bkDir.lastPathComponent];
     return YES;
 }
 
@@ -4742,7 +4835,7 @@ static NSData *SA_IPCCLatestBackupForFile(NSString *fileName) {
         return NO;
     }
     NSString *posixErr = nil;
-    SA_PrepareDirWritable(kOverlayDir, nil, &posixErr);
+    SA_IPCCUnlockAllDirs(&posixErr);
     NSDictionary *detect = [self sa_detectSlotCarrier:sl];
     NSString *simMccmnc = detect[@"simMccmnc"] ?: @"";
     NSString *linkMccmnc = detect[@"linkMccmnc"] ?: @"";
@@ -4942,6 +5035,35 @@ static BOOL SA_IPCCPathAllowed(NSString *path) {
         @"manualPref": manualPref,
         @"detected": @(type.length > 0)
     };
+}
+
+
+// 列出 Carrier Bundles 下全部子目录及其锁状态（只读，不会解锁），供「全部目录」页签展示
+- (NSArray<NSDictionary *> *)ipccAllDirectoryTree {
+    NSArray<NSString *> *dirs = [SA_IPCCAllSubdirs(NO) sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) {
+        return [a compare:b];
+    }];
+    NSMutableArray<NSDictionary *> *out = [NSMutableArray arrayWithCapacity:dirs.count];
+    NSInteger baseDepth = SA_IPCCDepth(kCBRoot);
+    for (NSString *d in dirs) {
+        wq_grant(d);
+        struct stat st;
+        BOOL ok = SA_Lstat(d, &st);
+        BOOL imm = ok && (st.st_flags & UF_IMMUT) != 0;
+        mode_t mode = ok ? (st.st_mode & 0777) : 0;
+        NSString *errText = nil;
+        NSArray<NSString *> *names = wq_list(d, &errText);
+        [out addObject:@{
+            @"name": d.lastPathComponent,
+            @"path": d,
+            @"depth": @(SA_IPCCDepth(d) - baseDepth),
+            @"mode": @(mode),
+            @"immutable": @(imm),
+            @"locked": @(imm || mode == 0555),
+            @"fileCount": @(names.count)
+        }];
+    }
+    return out;
 }
 
 @end
