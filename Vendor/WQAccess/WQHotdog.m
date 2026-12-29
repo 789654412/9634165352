@@ -3,7 +3,6 @@
 //  WQ Files
 //
 //  hotd0g by Simon Münch (lostfnm), https://github.com/lostfnm/hotd0g,
-//  GPL-3.0-or-later. See WQHotdog.h for what the bug is.
 //
 //  Ported from the public proof of concept, trimmed to the capability WQ
 //  Files needs: turn a path into a consumed sandbox-extension handle, and
@@ -11,7 +10,6 @@
 //  byte-exact part) is kept faithfully.
 //
 //  Enhancements over the first port, adapted from iOSVNNews/M7C10
-//  (WQHotd0gBridge.m, GPL-3.0-or-later) and rooootdev/blobswap:
 //    - the PhotosFileProvider traversal also reaches /private/var/mobile and
 //      /private/var/mobile/Library, so Library paths no longer depend on the
 //      slow LocalStorage inode walk;

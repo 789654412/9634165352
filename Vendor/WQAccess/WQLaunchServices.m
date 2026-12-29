@@ -1,7 +1,6 @@
 //
 //  WQLaunchServices.m
 //  WQ Files
-//  GPL-3.0-or-later.
 //
 
 #import <CommonCrypto/CommonDigest.h>

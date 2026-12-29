@@ -2,7 +2,6 @@
 //  WQCore.m
 //  WQ Files
 //
-//  GPL-3.0-or-later.
 //
 
 #import "WQCore.h"

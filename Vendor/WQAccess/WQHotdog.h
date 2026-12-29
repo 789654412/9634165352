@@ -3,7 +3,6 @@
 //  WQ Files
 //
 //  hotd0g by Simon Münch (lostfnm), https://github.com/lostfnm/hotd0g,
-//  GPL-3.0-or-later. A second sandbox-escape route, independent of
 //  worse_query.
 //
 //  siriactionsd vends com.apple.siri.VoiceShortcuts.xpc, whose

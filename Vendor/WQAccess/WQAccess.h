@@ -4,7 +4,6 @@
 //
 //  File access outside the sandbox through the worse_query technique by
 //  Taj C (forcequit), https://github.com/forcequitOS/worse_query,
-//  GPL-3.0-or-later. This reimplementation is GPL-3.0-or-later as well.
 //
 
 #import <Foundation/Foundation.h>

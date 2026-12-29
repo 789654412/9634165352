@@ -3,7 +3,6 @@
 //  WQ Files
 //
 //  Sandbox extension technique: worse_query by Taj C (forcequit),
-//  https://github.com/forcequitOS/worse_query, GPL-3.0-or-later.
 //
 //  Notes from testing on 27.0.1:
 //  - An extension covers the folder it was issued for. A container root
@@ -5069,7 +5068,6 @@ BOOL wq_copy_tree_new(NSString *srcDir, NSString *dstDir, BOOL (^cancelled)(void
 
 // Container-manager enumeration is a second, permission-independent way to
 // map a container path to its identifier. The enumeration pattern is the one
-// used by terminal_worse (GPL-3.0); no part-domain traversal is involved. The UUID xattr and the root-only
 // metadata plist are the fast paths; this query is the fallback for devices
 // or containers where either is unavailable. Paths and identifiers stay in a
 // short-lived cache because labels are requested for every row; it is
