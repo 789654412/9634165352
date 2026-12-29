@@ -318,6 +318,41 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
 
 @end
 
+@interface CBNTextDetailViewController : UIViewController
+- (instancetype)initWithTitle:(NSString *)title reportText:(NSString *)reportText;
+@end
+
+@implementation CBNTextDetailViewController {
+    NSString *_reportText;
+}
+- (instancetype)initWithTitle:(NSString *)title reportText:(NSString *)reportText {
+    self = [super init];
+    if (self) {
+        self.title = title;
+        _reportText = [reportText copy];
+    }
+    return self;
+}
+- (void)viewDidLoad {
+    [super viewDidLoad];
+    self.view.backgroundColor = CBNBg();
+    UITextView *tv = [[UITextView alloc] init];
+    tv.translatesAutoresizingMaskIntoConstraints = NO;
+    tv.editable = NO;
+    tv.font = [UIFont systemFontOfSize:13];
+    tv.textColor = CBNInk();
+    tv.backgroundColor = [UIColor clearColor];
+    tv.text = _reportText;
+    [self.view addSubview:tv];
+    [NSLayoutConstraint activateConstraints:@[
+        [tv.topAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.topAnchor constant:12],
+        [tv.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor constant:16],
+        [tv.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor constant:-16],
+        [tv.bottomAnchor constraintEqualToAnchor:self.view.safeAreaLayoutGuide.bottomAnchor constant:-12]
+    ]];
+}
+@end
+
 @interface IPCCFileBrowserViewController ()
 @property (nonatomic, strong) NSString *dirPath;
 @property (nonatomic, strong) NSArray<NSDictionary *> *entries;
@@ -532,7 +567,7 @@ static UIButton *MKBtn(NSString *title, UIColor *bg, UIColor *fg, CGFloat radius
         dispatch_async(dispatch_get_main_queue(), ^{
             NSString *prefix = [NSString stringWithFormat:@"路径：%@\n权限：%03o%@\n\n",
                                 path, [e[@"mode"] unsignedIntValue], [e[@"immutable"] boolValue] ? @"（uchg 不可变）" : @""];
-            TextDetailViewController *detail = [[TextDetailViewController alloc] initWithTitle:e[@"name"] reportText:[prefix stringByAppendingString:content]];
+            CBNTextDetailViewController *detail = [[CBNTextDetailViewController alloc] initWithTitle:e[@"name"] reportText:[prefix stringByAppendingString:content]];
             [self.navigationController pushViewController:detail animated:YES];
         });
     });
